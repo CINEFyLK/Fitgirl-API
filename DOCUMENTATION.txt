@@ -1,0 +1,3581 @@
+================================================================================
+FITGIRL SCRAPER PRO v2.0.0
+COMPLETE DOCUMENTATION: LIBRARY API & REST API
+================================================================================
+
+Zero-dependency Node.js (CommonJS) library and REST API for FitGirl Repacks:
+per-hoster download links, PrivateBin paste decryption, .torrent file extraction
+and metadata parsing, ranked top-5 search enrichment, FuckingFast direct CDN link
+resolution, and optional Real-Debrid / AllDebrid unlocking for DataNodes/FileKeeper.
+
+This document is written in plain ASCII text so it renders cleanly in any editor.
+
+Useful search keywords in your text editor (Ctrl+F):
+  "SECTION 1" ... "SECTION 9"      jump to a top-level section
+  "GET /api/"                       jump to a REST endpoint
+  "client.getDetail"               jump to a library method
+  "LinkObject"                      data shapes for links
+  "DEBRID_TOKEN"                    debrid configuration
+
+
+--------------------------------------------------------------------------------
+TABLE OF CONTENTS
+--------------------------------------------------------------------------------
+
+SECTION 1  OVERVIEW, REQUIREMENTS & QUICK START
+  1.1 What the project contains
+  1.2 Requirements (Node version, curl.exe on Windows, network access)
+  1.3 60-second quick start (library and REST)
+
+SECTION 2  CORE CONCEPTS YOU SHOULD UNDERSTAND FIRST
+  2.1 Page links vs direct download links
+  2.2 The URL #fragment (filename hint)
+  2.3 Hoster keys, CORE_HOSTER_KEYS and container hosters
+  2.4 Main parts vs optional/selective files (optional, partNumber)
+  2.5 Magnets, torrent sites, .torrent pastes, filehoster pastes, updates
+  2.6 The hoster filter rule
+  2.7 Caching overview and direct link expiration
+
+SECTION 3  RUNNING & CONFIGURING THE REST SERVER
+  3.1 Starting the server (npm start, node server.js, CLI flags)
+  3.2 The .env file (when it IS loaded and when it is NOT loaded)
+  3.3 Environment variables reference table
+  3.4 Embedding the server in your own program (createServer)
+  3.5 Authentication (FITGIRL_API_KEY)
+  3.6 CORS headers and preflight requests
+  3.7 Rate limiting, body limits, server timeouts and concurrency semaphores
+  3.8 Request body formats accepted by POST endpoints
+  3.9 Query parameter conventions (booleans, resolve, hoster)
+  3.10 Error format, HTTP status codes and error code reference
+
+SECTION 4  REST API ENDPOINT REFERENCE (COMPLETE)
+  4.1  GET /                     - Service info and endpoint directory
+  4.2  GET /health, /api/health  - Health check and debridConfigured flag
+  4.3  GET /api/latest           - Latest repacks (paginated)
+  4.4  GET/POST /api/search      - Ranked search + enriched top N results
+  4.5  GET /api/detail/:slug     - Full details, filters, compact, linksOnly
+  4.6  GET/HEAD /api/torrent/... - Raw .torrent download and JSON metadata
+  4.7  GET /api/popular          - Popular repacks (month/week/day)
+  4.8  GET /api/categories       - All WordPress categories
+  4.9  GET /api/category/:slugOrId (or ?slug= / ?id=) - Posts by category
+  4.10 GET/POST /api/paste/decrypt (alias /api/paste) - PrivateBin decryption
+  4.11 GET/POST /api/resolve     - Resolve one or many URLs to direct links
+  4.12 POST /api/batch           - Batch details with fault isolation
+  4.13 Exact JSON envelope summary (which endpoints wrap in "data")
+
+SECTION 5  CALLING THE REST API FROM CODE
+  5.1 JavaScript / Node.js fetch examples (with and without API key)
+  5.2 Python requests examples (including saving .torrent files)
+  5.3 PowerShell examples (Invoke-RestMethod and curl.exe gotchas)
+  5.4 Browser JavaScript (fetch with CORS and API key considerations)
+
+SECTION 6  LIBRARY USAGE GUIDE (Node.js require)
+  6.1 Importing: default client vs createClient vs new FitGirlClient
+  6.2 ESM (import) usage notes
+  6.3 createClient(options) - complete options reference
+  6.4 Method: getLatest
+  6.5 Method: search
+  6.6 Method: findGame / searchTopGames
+  6.7 Method: getDetail
+  6.8 Method: getLinks
+  6.9 Method: getPopular
+  6.10 Method: getCategories and getByCategory
+  6.11 Method: decryptPaste
+  6.12 Method: getTorrent and getTorrentFileBuffer
+  6.13 Method: resolveLink and resolveLinks
+  6.14 Method: batchGetDetails
+  6.15 Method: clearCache
+  6.16 Data shapes reference (PostSummary, Detail, downloads, LinkObject,
+       hosters summary, counts, torrent info, resolver results, paste results)
+
+SECTION 7  DIRECT LINKS, DEBRID, HOOKS, PRIVATEBIN & TORRENT INTERNALS
+  7.1 How FuckingFast resolution works (HTMX /go, curl Schannel, verification)
+  7.2 FuckingFast failure codes and troubleshooting (Cloudflare, 404, expiry)
+  7.3 DataNodes and FileKeeper (CAPTCHA_REQUIRED, metadata fallback)
+  7.4 Debrid services explained (Real-Debrid / AllDebrid, DEBRID_TOKEN)
+  7.5 Custom resolver hooks (resolverHooks) - full reference and examples
+  7.6 PrivateBin decryption details and Buffer handling
+  7.7 Torrent bencode helpers (parseTorrent, decodeBencode, encodeBencode,
+      buildMagnet, parseInfoHashFromMagnet, normalizeMagnetUrl, DEFAULT_TRACKERS)
+  7.8 Parser, classifier and ranking helpers exported by index.js
+  7.9 Advanced building blocks (PrivateBinService, LinkResolver, DebridService,
+      Fetcher, CurlTransport, constants)
+
+SECTION 8  END-TO-END RECIPES
+  8.1 Recipe: Get ready-to-download FuckingFast CDN links for a game by name
+  8.2 Recipe: Discord bot integration (discord.js v14, buttons, .torrent upload)
+  8.3 Recipe: Telegram bot integration (zero-dependency long polling)
+  8.4 Recipe: JDownloader / download manager integration
+  8.5 Recipe: Running behind a reverse proxy (HTTPS, real IPs, rate limits)
+  8.6 Recipe: Keeping direct links fresh on demand
+
+SECTION 9  TESTING, LEGACY scraper.js CLI, LIMITS & FAQ
+  9.1 Automated tests (unit, offline, live) and fixture refresh
+  9.2 Known live-test snapshot assertions (why live tests can fail)
+  9.3 Legacy standalone scraper.js (CLI commands and exports)
+  9.4 Legal/ethical notes, rate politeness and operational best practices
+  9.5 FAQ / Troubleshooting quick table
+
+
+--------------------------------------------------------------------------------
+SECTION 1: OVERVIEW, REQUIREMENTS & QUICK START
+--------------------------------------------------------------------------------
+
+1.1 What the project contains
+-----------------------------
+The main, supported API lives in these files:
+
+  index.js                  Library entry point (CommonJS module.exports).
+  src/client.js             FitGirlClient class (all high-level library methods).
+  src/server/app.js         createServer() - zero-dependency HTTP REST server.
+  server.js                 Standalone server launcher with .env loading, --port
+                            and --host CLI flags, graceful shutdown on SIGINT/SIGTERM.
+  src/services/privatebin.js   PrivateBin fetch/decrypt + payload crypto helpers.
+  src/services/resolver.js     LinkResolver (FuckingFast, DataNodes, FileKeeper).
+  src/services/debrid.js       DebridService (Real-Debrid and AllDebrid).
+  src/http/fetcher.js       HTTP client with retries, cookies, concurrency, TTL cache.
+  src/http/curl.js          curl binary wrapper (uses Windows curl.exe Schannel).
+  src/parsers/              HTML post parser, downloads parser, popular parser,
+                            bencode/.torrent parser and magnet helpers.
+
+There is also a legacy standalone script, scraper.js, kept unchanged for backwards
+compatibility. It has its own simpler exports and CLI. See Section 9.3.
+For new projects, always use index.js (library) or server.js (REST).
+
+Package metadata:
+  npm package name : fitgirl-scraper-pro
+  version          : 2.0.0 (also exposed as require('./index').version)
+  module system    : CommonJS ("type": "commonjs" in package.json)
+  runtime deps     : ZERO. npm install is NOT required to run or test.
+
+
+1.2 Requirements
+----------------
+1) Node.js >= 18.17.0 (developed/tested on Node 24).
+   Global fetch, structuredClone and node:test are used in examples/tests.
+
+2) For FuckingFast direct CDN resolution on Windows:
+   C:\Windows\System32\curl.exe (built into Windows 10 and Windows 11).
+   Why: FuckingFast's /go endpoint checks TLS fingerprints via Cloudflare. Windows
+   curl.exe uses Schannel (native Windows TLS) and passes. Plain Node https gets
+   HTTP 403. If curl.exe is missing, resolution falls back to Node's fetcher, which
+   usually gets CLOUDFLARE_CHALLENGE - everything else still works.
+
+3) Linux / macOS note for FuckingFast direct links:
+   Standard Linux curl uses OpenSSL, which Cloudflare often blocks with 403 /
+   CLOUDFLARE_CHALLENGE. Your options on Linux are:
+     a) Run the REST API on a Windows host (or Windows container).
+     b) Supply FF_PROXY (an HTTP/SOCKS proxy - residential IP often helps) and/or a
+        custom resolverHooks.fuckingfast function that calls a Chrome-TLS service
+        (curl-impersonate, flaresolverr-style worker, browser worker, etc.).
+     c) Skip resolving and hand out the normal https://fuckingfast.co/... page URLs
+        (they always work when opened in a browser).
+
+4) Outbound network access to:
+   - https://fitgirl-repacks.site (WordPress REST API at /wp-json/wp/v2 and HTML pages)
+   - https://paste.fitgirl-repacks.site (PrivateBin API, for .torrent and paste links)
+   - https://fuckingfast.co and https://dl.fuckingfast.co (for direct resolution)
+   - https://datanodes.to and https://filekeeper.net (for page metadata when resolving)
+   - https://api.real-debrid.com or https://api.alldebrid.com (only if debrid used)
+
+
+1.3 60-second quick start
+------------------------
+
+Library (from the project folder, or adjust require path):
+
+  // quick-start.js
+  const fitgirl = require('./index');
+
+  async function main() {
+    // Option A: use the shared default client directly (zero setup)
+    const links = await fitgirl.getLinks('reanimal', { hoster: 'fuckingfast' });
+    console.log('FuckingFast page URLs:', links);
+
+    // Option B: create a configured client (recommended for servers/bots)
+    const client = fitgirl.createClient({
+      debridProvider: process.env.DEBRID_PROVIDER || 'real-debrid',
+      debridToken: process.env.DEBRID_TOKEN || null
+    });
+
+    const top = await client.findGame('cyberpunk', { limit: 5 });
+    console.log('Top 5 titles:', top.map((g) => g.title));
+
+    const direct = await client.getLinks('reanimal', {
+      hoster: 'fuckingfast',
+      resolve: true          // resolve to https://dl.fuckingfast.co/dl/... URLs
+    });
+    console.log('Direct CDN URLs:', direct);
+  }
+
+  main().catch(console.error);
+
+Run it:
+  node quick-start.js
+
+REST API (terminal 1):
+  npm start
+  (or: node server.js --port 3000 --host 0.0.0.0)
+
+REST API (terminal 2, Windows PowerShell - use curl.exe, not PowerShell's curl alias):
+  curl.exe http://localhost:3000/health
+  curl.exe "http://localhost:3000/api/search?q=cyberpunk&top=5&hoster=fuckingfast&format=compact"
+  curl.exe "http://localhost:3000/api/detail/reanimal?hoster=fuckingfast&linksOnly=1"
+  curl.exe -L -O -J "http://localhost:3000/api/torrent/reanimal"
+  curl.exe "http://localhost:3000/api/torrent/reanimal/info"
+
+Cross-platform bash equivalents:
+  curl http://localhost:3000/health
+  curl "http://localhost:3000/api/search?q=cyberpunk&top=5&hoster=fuckingfast&format=compact"
+  curl -L -O -J "http://localhost:3000/api/torrent/reanimal"
+
+
+--------------------------------------------------------------------------------
+SECTION 2: CORE CONCEPTS YOU SHOULD UNDERSTAND FIRST
+--------------------------------------------------------------------------------
+
+2.1 Page links vs direct download links
+---------------------------------------
+A normal FuckingFast link returned by the scraper looks like:
+
+  https://fuckingfast.co/l5v9w784brzo#REANIMAL_--_fitgirl-repacks.site_--_.part1.rar
+
+This is a FILE PAGE URL, not a direct download URL.
+  - Opening it in a browser shows FuckingFast's download page with a button.
+  - Clicking the button redirects the browser to the direct CDN URL on the host:
+      https://dl.fuckingfast.co/dl/...
+  - Direct CDN URLs (dl.fuckingfast.co/...) download file bytes immediately and
+    work in download managers (JDownloader, IDM, aria2, wget, curl).
+  - Direct CDN URLs are TIME-LIMITED. They expire. Do not store them long-term in a
+    database expecting them to work tomorrow. Store the fuckingfast.co page URL (or
+    the game slug) and resolve on demand.
+
+By default, getDetail() and getLinks() return PAGE URLs. Direct URLs are only added
+when you explicitly pass resolve: true (or a hoster name like 'fuckingfast').
+
+2.2 The URL #fragment (filename hint)
+-------------------------------------
+FuckingFast page links often end with "#Some_File_Name.part1.rar".
+  - The fragment after # is NEVER sent to any HTTP server (browser or scraper).
+  - The scraper uses it only as a fallback hint for the filename field.
+  - Practical consequence: when passing a FuckingFast URL or PrivateBin paste URL
+    inside a query parameter to the REST API, ALWAYS URL-encode it with
+    encodeURIComponent(). If you do not encode it, everything after # is treated
+    as a fragment of YOUR request URL and the REST server never receives it.
+    This matters MOST for PrivateBin paste URLs, because the decryption key lives
+    in #key - without it, decryption fails!
+
+    Right:   /api/paste/decrypt?url=https%3A%2F%2Fpaste.fitgirl-repacks.site%2F%3Fabc%23KEY
+    Wrong:   /api/paste/decrypt?url=https://paste.fitgirl-repacks.site/?abc#KEY
+
+2.3 Hoster keys, CORE_HOSTER_KEYS and container hosters
+-------------------------------------------------------
+Every file link gets a hoster key (string). The 10 core hoster keys are ALWAYS
+present as arrays in downloads.byHoster and downloads.linksByHoster (even when empty):
+
+  fuckingfast, datanodes, filekeeper, multiup, gofile, mega, mediafire,
+  pixeldrain, buzzheavier, vikingfile
+
+Additional hosters found on a post (e.g. qiwi, rapidgator, nitroflare, katfile,
+ddownload, turbobit, workupload, krakenfiles, onedrive, gdrive, dropbox, terabox,
+filecrypt, keeplinks, or unknown hosts) also appear in byHoster when non-empty.
+
+Two kinds of filehoster entries exist (LinkObject.kind):
+  - 'filehoster' : real file mirror links. Included in downloads.byHoster[key] and
+                   legacy downloads.direct.
+  - 'container'  : link containers / container mirrors (filecrypt, keeplinks).
+                   Listed in byHoster under their own key (e.g. byHoster.filecrypt),
+                   in otherLinks and in legacy downloads.other - never in
+                   downloads.fuckingfast or legacy downloads.direct.
+
+NOTE on downloads.all: `all` collects ALL non-noise, non-paste anchor URLs found in
+the Direct Mirrors section (deduplicated by URL). That is mostly 'filehoster' items,
+but any 'container'/other links encountered directly in that section can also appear
+in `all` (and simultaneously in `otherLinks`). If your bot only wants pure file
+mirrors from `all`, filter with: downloads.all.filter(l => l.kind === 'filehoster').
+For one specific hoster, using downloads.byHoster[key] (or downloads.fuckingfast) is
+cleaner and unambiguous.
+
+Three hosters have dedicated shortcut arrays on downloads:
+  downloads.fuckingfast  (same array as downloads.byHoster.fuckingfast)
+  downloads.datanodes    (same array as downloads.byHoster.datanodes)
+  downloads.filekeeper   (same array as downloads.byHoster.filekeeper)
+
+2.4 Main parts vs optional/selective files
+------------------------------------------
+Each file mirror is represented by a LinkObject (see 6.16 for full shape).
+Key fields for filtering:
+  - partNumber : integer (1, 2, 3...) parsed from ".part01.rar" style names, or null
+                 when the filename has no part number.
+  - optional  : true for selective/optional downloads and bonus soundtracks.
+                Detected from names like fg-selective-*, fg-optional-*, OST/soundtrack,
+                or labels/spoilers mentioning selective/optional/bonus soundtrack.
+                Main game archives have optional: false.
+  - Sorting   : lists in byHoster are sorted with main (non-optional) items first,
+                then by partNumber ascending (1, 2, 3...), with stable order for ties.
+
+Behavior difference between getLinks() and getDetail():
+  - getLinks() EXCLUDES optional items by default (options.includeOptional default
+    false; you can also pass includeAll: true). This gives you just the main parts
+    of the game.
+  - getDetail() INCLUDES optional items in its arrays by default (they are marked
+    optional: true so you can filter them yourself). Its linksOnly: true mode also
+    includes optional items because it reads linksByHoster (which contains all links
+    of that hoster, main + optional).
+
+2.5 Magnets, torrent sites, .torrent pastes, filehoster pastes, updates
+---------------------------------------------------------------------
+FitGirl posts contain several distinct download sections. The scraper separates them
+so bots never mix patches with game parts:
+
+  downloads.magnets / magnetUrl / magnetInfoHash
+      Magnet URIs (normalized so the btih infohash hex is lowercase). Deduped by
+      infohash. magnetUrl is magnets[0] (or null). magnetInfoHash is the hex hash.
+  downloads.magnet (legacy) : [{ label, url }] same magnets.
+  downloads.torrentSites
+      External torrent site pages ONLY: 1337x, RuTracker, RuTor, Tapochek, TorLock.
+      Items: { key, name, label, url }.
+  downloads.torrents (legacy)
+      Legacy { label, url }[] bucket. IMPORTANT: this legacy array contains BOTH
+      external torrent site pages AND the .torrent PrivateBin paste URLs! Always use
+      `torrentSites` for pure external torrent site links and `torrentPastes` for
+      .torrent paste URLs, and only use legacy `torrents` if you want both mixed.
+  downloads.torrentPastes
+      PrivateBin paste URLs holding .torrent file attachments:
+      { label, url, pasteId }. Used by getTorrent() and torrent: true.
+  downloads.torrentFiles
+      Populated ONLY when paste enrichment runs (torrent: true and/or
+      decryptPastes: true) or after a hoster filter on an enriched result. On a plain
+      getDetail() WITHOUT those options, downloads.torrentFiles is `undefined` -
+      use the top-level `detail.torrentFiles` shortcut which is ALWAYS an array
+      ([] when empty)!
+      Items are objects:
+      { name, fileName, infoHash, magnet, sizeBytes, size, fileCount, files, trackers,
+        sourcePasteUrl }.
+      Raw .torrent bytes are NEVER placed in JSON download buckets. Call getTorrent()
+      or GET /api/torrent/:slug to get the actual file bytes.
+  downloads.filehosterPastes
+      PrivateBin pastes holding extra filehoster mirror lists:
+      { label, labelRaw, hoster, hosterName, url, pasteId }.
+      Normally you get links from HTML directly. Passing decryptPastes: true decrypts
+      these pastes and merges any extra mirror URLs (deduped by URL, source: 'paste')
+      into byHoster/all/linksByHoster, and records any failures in pasteErrors.
+  downloads.updates
+      Links from the "Game Updates" section (patches/updates, NOT main game files):
+      { label, url, filename, hoster, hosterName }. Never mixed into fuckingfast/all
+      main game buckets by the HTML parser.
+  discussionUrl
+      CS.RIN.RU discussion thread URL (string or null).
+
+IMPORTANT: .torrent distributions vs filehoster distributions
+  A repack's .torrent files contain uncompressed installation files (fg-01.bin,
+  fg-selective-*.bin, setup.exe, MD5 checksums, etc.), while FuckingFast/DataNodes/
+  FileKeeper host compressed multi-part .rar archives. They are DIFFERENT
+  distributions of the same game and do NOT have the same file hashes. Pick one
+  distribution and stick to it.
+
+2.6 The hoster filter rule
+--------------------------
+Passing hoster (string like 'fuckingfast' or comma-separated 'fuckingfast,datanodes',
+or an array in library mode) to getDetail() / REST /api/detail / REST /api/search
+filters the downloads buckets:
+
+  - Only requested hoster keys remain in byHoster and linksByHoster.
+  - fuckingfast / datanodes / filekeeper shortcut arrays are kept ONLY if listed in
+    hoster; otherwise they become empty arrays []. Other hoster keys are simply
+    omitted from byHoster.
+  - downloads.all, downloads.hosters, downloads.filehosterPastes and legacy
+    downloads.direct are rebuilt to match the filter.
+  - Magnets (magnets, magnet, magnetUrl, magnetInfoHash) are KEPT only if 'magnet' or
+    'magnets' is in the filter (e.g. hoster: 'fuckingfast,magnet'). Otherwise they
+    are cleared to empty arrays / null.
+  - Torrents (torrents, torrentSites, torrentPastes, torrentFiles) are KEPT only if
+    'torrent' or 'torrents' is in the filter (e.g. hoster: 'fuckingfast,torrent').
+    Otherwise they are cleared.
+  - updates is left intact (informational), other/otherLinks are emptied.
+  - Special filter values 'all' or '*' (or omitting hoster) do NOT filter anything.
+
+So if a bot only wants FuckingFast + magnets, use:
+  hoster: 'fuckingfast,magnet'
+
+2.7 Caching overview and direct link expiration
+-----------------------------------------------
+The client caches in memory (no Redis/database required):
+  - WordPress API listing/search responses : listCacheTtlMs (default 60,000 ms = 1 min)
+  - Base post detail objects               : cacheTtlMs (default 300,000 ms = 5 min)
+  - Categories                            : 30 minutes by default
+  - Popular page                          : listCacheTtlMs (1 min)
+  - Decrypted PrivateBin pastes            : pasteCacheTtlMs (default 900,000 ms = 15 min)
+  - Resolved FuckingFast direct links      : directLinkCacheTtlMs (default 600,000 ms
+                                             = 10 min). Result carries cacheExpiresAt
+                                             (ISO timestamp) and fromCache (boolean).
+  - DataNodes/FileKeeper page metadata     : 15 minutes.
+
+Use fresh: true (or fresh=1 / noCache=1 on REST) on a call to bypass READING cached
+values and fetch fresh data from upstream. Freshly fetched successful results still
+refresh/update the cache. Concurrent identical resolve requests are deduplicated
+in-flight (only one HTTP job runs for the same URL at a time).
+
+Remember: even a freshly resolved dl.fuckingfast.co link can expire later at the
+CDN's discretion. Resolve right before handing a link to a user/downloader.
+
+
+--------------------------------------------------------------------------------
+SECTION 3: RUNNING & CONFIGURING THE REST SERVER
+--------------------------------------------------------------------------------
+
+3.1 Starting the server
+-----------------------
+From the project root:
+
+  npm start
+  npm run serve
+  node server.js
+  node server.js --port 3000 --host 0.0.0.0
+
+CLI flags for server.js:
+  --port <number>   Listen port. Overrides PORT env var (default 3000).
+  --host <address>  Bind address. Overrides HOST env var (default 0.0.0.0).
+
+On startup it prints the URL, whether API key auth is enabled, and key endpoints.
+It handles SIGINT (Ctrl+C) and SIGTERM gracefully by closing the HTTP server and
+exiting cleanly (exit code 0).
+
+Binding note:
+  Default HOST is 0.0.0.0 (listens on all network interfaces). If you only want local
+  access from your own machine, set HOST=127.0.0.1 or pass --host 127.0.0.1.
+
+
+3.2 The .env file (when it IS loaded and when it is NOT loaded)
+---------------------------------------------------------------
+server.js includes a tiny built-in .env parser (no dotenv package needed), and calls
+`loadEnvFile()` at module load time (top level of server.js).
+  - It reads `.env` from the same directory as server.js (project root), or from a
+    custom path if you call `loadEnvFile('C:/path/to/.env')`.
+  - Supports blank lines, full-line # comments, KEY=VALUE, and optional surrounding
+    single or double quotes around values. Splits on the FIRST '=' so values may
+    themselves contain '=' (e.g. URLs with query strings). Inline trailing comments
+    after a value are NOT stripped - keep full-line comments on their own lines.
+  - It NEVER overrides variables already set in process.env. So shell/system env
+    vars and Docker/Kubernetes env vars always win over .env.
+
+CRITICAL DETAIL - which imports load .env automatically:
+  - node server.js / npm start              -> .env IS loaded automatically.
+  - require('./server') or require('.../server')  -> .env IS loaded automatically
+    (because server.js runs loadEnvFile() at require time and also exports
+    { createServer, loadEnvFile }).
+  - require('./index').createServer(...)    -> .env is NOT loaded automatically.
+  - require('./index').createClient(...)    -> .env is NOT loaded automatically.
+
+If you write your own script that calls require('./index').createServer() or
+createClient() directly, either set process.env before creating clients/servers,
+require('./server') (or call require('./server').loadEnvFile()), or run Node with
+native env-file support (Node 20.6+):
+  node --env-file=.env my-script.js
+
+
+3.3 Environment variables reference table
+-----------------------------------------
+Variable                     Default                              Purpose
+---------------------------- ------------------------------------ -----------------------------
+HOST                         0.0.0.0                              server.js bind address.
+PORT                         3000                                 server.js listen port.
+FITGIRL_API_KEY              (unset = auth disabled)              Require Bearer / x-api-key / api_key on /api/* except /api/health.
+CORS_ORIGIN                  *                                    Access-Control-Allow-Origin value.
+RATE_LIMIT_PER_MINUTE        0 (disabled)                         Per-IP requests allowed per rolling 60s window. 429 when exceeded.
+CURL_PATH                    <SystemRoot>\System32\curl.exe       Path to curl binary (Schannel curl.exe recommended on Windows).
+FF_CONCURRENCY               2                                    Max concurrent FuckingFast /go requests.
+FF_DELAY_MS                  300                                  Minimum milliseconds between FuckingFast /go calls.
+FF_PROXY                     (unset)                              HTTP/SOCKS proxy URL passed to curl --proxy for FuckingFast.
+DEBRID_PROVIDER              real-debrid                          Debrid provider: 'real-debrid' or 'alldebrid'.
+DEBRID_TOKEN                 (unset)                              Real-Debrid / AllDebrid API token for unrestricting links.
+DIRECT_LINK_CACHE_TTL_MS     600000 (10 min)                      In-memory TTL for resolved direct links.
+FITGIRL_BASE_URL             https://fitgirl-repacks.site         Override upstream FitGirl base URL (useful for testing/mirroring).
+
+
+3.4 Embedding the server in your own program (createServer)
+-----------------------------------------------------------
+Use createServer(options) from index.js (or src/server/app.js). It returns a plain
+controller object (it is NOT itself an http.Server or an Express app):
+
+  {
+    server,           // the underlying Node http.Server instance
+    client,           // the FitGirlClient instance used by the routes
+    listen(port, host), // Promise resolving to server.address() ({ port, address, family })
+    close()           // Promise resolving when closed (closes idle/all connections)
+  }
+
+createServer(options) options:
+  option                   type / default                description
+  -----------------------  -----------------------------  --------------------------------
+  client                   FitGirlClient (optional)       Reuse an existing configured client.
+                                                          Takes precedence over clientOptions.
+  clientOptions            object (default {})            Options passed to new FitGirlClient().
+  apiKey                   string | null                  Default process.env.FITGIRL_API_KEY.
+                                                          Note: null/'' disables auth; unset uses env.
+  corsOrigin               string (default '*')           Default process.env.CORS_ORIGIN || '*'.
+  bodyLimitBytes           number (default 2097152, 2MB)  Max POST body size.
+  rateLimitPerMinute       number (default env or 0)      0 disables rate limiting.
+  defaultSearchTop         number (default 5)             Default `top` for /api/search.
+  maxConcurrentResolves    number (default 16)            Semaphore: max simultaneous /api/resolve
+                                                          operations being processed at once.
+  maxConcurrentBatches     number (default 3)             Semaphore: max simultaneous /api/batch
+                                                          operations being processed at once.
+  requestTimeout           number (default 180000 ms)     server.requestTimeout.
+  headersTimeout           number (default 60000 ms)      server.headersTimeout.
+
+listen(port, host) defaults:
+  port defaults to Number(process.env.PORT || 3000)
+  host defaults to process.env.HOST || '0.0.0.0'
+  To let the OS pick a free port (great for tests), call listen(0, '127.0.0.1') and
+  read the returned address object's .port (or app.server.address().port).
+
+Example (embedding into an existing Node process):
+
+  const { createServer, createClient } = require('./index');
+
+  const fgClient = createClient({
+    timeout: 30000,
+    retries: 2,
+    debridToken: process.env.DEBRID_TOKEN
+  });
+
+  const app = createServer({
+    client: fgClient,
+    apiKey: 'my-secret-key',
+    rateLimitPerMinute: 60,
+    defaultSearchTop: 5,
+    corsOrigin: 'https://my-dashboard.example.com'
+  });
+
+  async function main() {
+    const addr = await app.listen(3000, '127.0.0.1');
+    console.log(`Listening on http://127.0.0.1:${addr.port}`);
+  }
+
+  process.on('SIGTERM', async () => {
+    await app.close();
+    process.exit(0);
+  });
+
+  main().catch(console.error);
+
+Note: createServer() does NOT call loadEnvFile() for you. Load .env yourself first if
+you rely on .env values in an embedded script (see 3.2).
+
+
+3.5 Authentication (FITGIRL_API_KEY)
+------------------------------------
+When apiKey / FITGIRL_API_KEY is non-empty:
+  - All /api/* routes REQUIRE a valid key EXCEPT /api/health.
+  - These paths are ALWAYS public (no key needed):
+      GET /            (service info - includes authRequired: true)
+      GET /health
+      GET /api/health
+      OPTIONS *        (CORS preflight returns 204 without auth)
+  - Accepted credentials (checked in this priority order):
+      1) Authorization: Bearer <key>
+      2) x-api-key: <key>
+      3) ?api_key=<key> query parameter
+  - If missing or wrong: HTTP 401 with code UNAUTHORIZED.
+
+Security tips:
+  - Prefer Authorization: Bearer or x-api-key headers over ?api_key=... because URLs
+    can end up in browser history, proxy logs and Referer headers.
+  - Serve over HTTPS (e.g. via Caddy, nginx or a Cloudflare Tunnel) whenever exposing
+    the API beyond localhost. Plain HTTP exposes your API key and traffic.
+  - If FITGIRL_API_KEY is unset/empty, the API is completely OPEN. Anyone who can
+    reach the port can use it (and consume your debrid quota if configured!).
+
+
+3.6 CORS headers and preflight requests
+---------------------------------------
+Every response includes:
+  Access-Control-Allow-Origin: <corsOrigin, default '*'>
+  Access-Control-Allow-Methods: GET, POST, OPTIONS
+  Access-Control-Allow-Headers: Content-Type, Authorization, X-Api-Key
+  Access-Control-Expose-Headers: Content-Disposition, Content-Length, X-Info-Hash
+  Access-Control-Max-Age: 86400
+
+OPTIONS requests to any path return HTTP 204 with an empty body.
+If you set CORS_ORIGIN to a specific origin (not '*'), browsers also allow credentialed
+flows more predictably, though you typically just send Authorization/x-api-key headers.
+
+
+3.7 Rate limiting, body limits, server timeouts and concurrency semaphores
+--------------------------------------------------------------------------
+Rate limiting (when rateLimitPerMinute > 0 or RATE_LIMIT_PER_MINUTE > 0):
+  - Applied to all non-OPTIONS requests (including health and root) BEFORE the auth
+    check. (OPTIONS preflight requests return 204 before rate limiting.)
+  - Per-IP buckets in memory. IP is taken from the first entry in x-forwarded-for if
+    present, otherwise req.socket.remoteAddress.
+  - Window is 60 seconds. Exceeding the limit returns HTTP 429 code RATE_LIMITED.
+  - Because x-forwarded-for is trusted directly, only rely on IP rate limits when
+    your proxy strips/sets X-Forwarded-For properly (otherwise clients can spoof it).
+
+POST body limit:
+  - Default maximum body size is bodyLimitBytes = 2 MiB (2,097,152 bytes).
+  - Oversized bodies produce error BODY_TOO_LARGE with status 413.
+
+Server-wide concurrency guards:
+  - /api/resolve and /api/resolve batch requests acquire a shared semaphore of size
+    maxConcurrentResolves (default 16). Extra requests wait in queue until a slot frees.
+  - /api/batch requests acquire a separate semaphore of size maxConcurrentBatches
+    (default 3). Extra batch requests queue.
+  - Inside FuckingFast resolution, FF_CONCURRENCY (default 2) and FF_DELAY_MS
+    (default 300ms) further throttle requests to fuckingfast.co itself.
+
+Server timeouts:
+  - server.requestTimeout defaults to 180,000 ms (3 minutes).
+  - server.headersTimeout defaults to 60,000 ms (1 minute).
+
+
+3.8 Request body formats accepted by POST endpoints
+---------------------------------------------------
+POST endpoints (/api/search, /api/paste/decrypt, /api/resolve, /api/batch) accept:
+  1) Content-Type: application/json with a JSON object body (most common).
+  2) Content-Type: application/x-www-form-urlencoded with form fields.
+  3) Empty body (resolved as {} - useful if all params are in the query string).
+
+Rules:
+  - Invalid JSON (when content-type is not form-urlencoded and body is non-empty)
+    produces HTTP 400 code INVALID_JSON.
+  - Malformed request URLs produce HTTP 400 code BAD_URL.
+  - For /api/search, /api/paste/decrypt and /api/resolve, body fields generally take
+    priority over query string parameters when both are provided (see each endpoint
+    for exact fields). For example, /api/resolve checks body.urls || query.urls, so
+    you can POST a JSON body of {"urls": [...]} with options like ?verify=false or
+    include options in the JSON body. Putting everything in the JSON body is the
+    cleanest, least error-prone approach for POST requests.
+
+
+3.9 Query parameter conventions (booleans, resolve, hoster)
+-----------------------------------------------------------
+Booleans in query strings:
+  True values : '1', 'true', 'yes', 'on' (case-insensitive)
+  False values: '0', 'false', 'no', 'off' (case-insensitive)
+  Empty/unrecognized values fall back to that parameter's default.
+
+Special `resolve` parameter (query or JSON on detail/search):
+  false, 'false', '0', '', undefined, null  -> no resolution (false)
+  true, 'true', '1', 'yes'                   -> resolve: true (defaults to FuckingFast)
+  any other string                           -> treated as a hoster selector string:
+      'fuckingfast'                    resolve FuckingFast links
+      'fuckingfast,datanodes'          resolve links of those hosters
+      'datanodes'                      try debrid/hooks for DataNodes
+      'all' or '*'                     attempt to resolve all hoster buckets
+
+Numbers in query strings:
+  Parsed with Number(...). If you pass non-numeric garbage to numeric params (like
+  page=abc), behavior depends on the parameter - stick to valid integers.
+
+Array values in JSON POST bodies:
+  For hoster in library calls you can pass an array like ['fuckingfast', 'magnet'],
+  though over REST the documented/expected format is a comma-separated string like
+  "fuckingfast,magnet" (use the string form on REST for predictable results).
+
+
+3.10 Error format, HTTP status codes and error code reference
+-------------------------------------------------------------
+All JSON errors have this exact shape (never HTML error pages from the app itself):
+
+  {
+    "ok": false,
+    "error": {
+      "code": "NOT_FOUND",
+      "message": "Repack/post not found for: missing-game"
+    }
+  }
+
+The `error` object contains exactly `code` and `message` on all built-in routes.
+Every JSON response (including errors) also has header `Cache-Control: no-store`.
+
+Status code mapping for thrown library/upstream errors (statusForError):
+  - err.status if between 400 and 599 is used directly (e.g., PASTE_NOT_FOUND has 404,
+    and any err.status set by upstream code is preserved).
+  - code NOT_FOUND                       -> 404
+  - code INVALID_INPUT, INVALID_QUERY,
+    INVALID_URL, VALIDATION_ERROR        -> 400
+  - code ETIMEDOUT or TIMEOUT            -> 504
+  - anything else (upstream WP failure,
+    network error, Cloudflare, decrypt)  -> 502 with code = err.code || 'UPSTREAM_ERROR'
+    (note: FetchError from the HTTP layer has codes like TIMEOUT/NETWORK_ERROR; TIMEOUT
+     maps to 504, NETWORK_ERROR maps to 502 with code NETWORK_ERROR).
+
+Route-level HTTP status and error codes:
+  HTTP  Status / Code
+  ----  -----------------------------------------------------------------------
+  400   BAD_URL                  Malformed request URL.
+  400   INVALID_JSON             Request body could not be parsed as JSON.
+  400   MISSING_QUERY            /api/search without q/query.
+  400   MISSING_SLUG             /api/detail without slug/url/id or path segment.
+  400   MISSING_INPUT            /api/torrent without slug/url/post/pasteUrl.
+  400   MISSING_CATEGORY         /api/category without slug/id or path segment.
+  400   MISSING_PASTE_URL        /api/paste/decrypt without url/pasteUrl.
+  400   MISSING_URL              /api/resolve without url or urls.
+  400   EMPTY_URLS               /api/resolve urls resolved to an empty list.
+  400   TOO_MANY_URLS            /api/resolve batch has more than 500 URLs.
+  400   MISSING_LIST             /api/batch body has no non-empty array (urls/slugs/inputs/items).
+  400   TOO_MANY_ITEMS           /api/batch list has more than 200 items.
+  400   INVALID_INPUT / INVALID_QUERY / INVALID_URL   Client input validation errors.
+  401   UNAUTHORIZED             Missing/invalid API key when auth is enabled.
+  404   NOT_FOUND                Post/slug/page or category not found, or no .torrent paste.
+  404   PASTE_NOT_FOUND          PrivateBin paste missing, expired, or password-protected.
+  404   NO_ATTACHMENT            /api/paste/decrypt?raw=1 on a paste without an attachment.
+  404   ROUTE_NOT_FOUND          Unknown path or wrong HTTP method for that path.
+  413   BODY_TOO_LARGE           Request body exceeded bodyLimitBytes (default 2MB).
+  429   RATE_LIMITED             Per-minute rate limit exceeded.
+  500   TORRENT_BUFFER_MISSING   Internal failure materializing .torrent bytes.
+  502   UPSTREAM_ERROR / WP_API_ERROR / other  Upstream site/PrivateBin/network failure.
+  504   ETIMEDOUT / TIMEOUT      Request timed out.
+
+Important: resolve failures are NOT HTTP errors on /api/resolve!
+  - /api/resolve returns HTTP 200 with ok: true even when the target URL could not be
+    resolved (for example DataNodes returning CAPTCHA_REQUIRED). Always inspect
+    result.resolved (boolean) and result.code, NOT just HTTP status or `ok`.
+  - Similarly, POST /api/batch returns HTTP 200 with ok: true even if some items in
+    the batch failed. Inspect each item's own ok field (and top-level succeeded/failed).
+
+--------------------------------------------------------------------------------
+SECTION 4: REST API ENDPOINT REFERENCE (COMPLETE)
+--------------------------------------------------------------------------------
+
+Conventions used in this section:
+  - Base URL assumed: http://localhost:3000 (change host/port if configured).
+  - If FITGIRL_API_KEY is set, add one of these to non-public requests:
+      -H "Authorization: Bearer YOUR_KEY"
+      -H "x-api-key: YOUR_KEY"
+  - PowerShell examples use curl.exe explicitly. In Windows PowerShell, bare `curl`
+    is an alias for Invoke-WebRequest with different flags - always write curl.exe.
+  - Wrap URLs in double quotes so PowerShell/bash don't split on `&` or `?`.
+
+Methods supported per route:
+  Only the methods listed for each endpoint are accepted. Sending an unsupported
+  method (for example POST /api/detail/... or DELETE /health) returns HTTP 404 with
+  code ROUTE_NOT_FOUND (not 405).
+
+
+4.1 GET /  - Service info and endpoint directory
+------------------------------------------------
+Auth required: NO (public even when FITGIRL_API_KEY is set).
+Method: GET only.
+
+Example:
+  curl.exe http://localhost:3000/
+
+Response 200:
+  {
+    "ok": true,
+    "name": "fitgirl-scraper-pro",
+    "version": "2.0.0",
+    "description": "FitGirl Repacks REST API - per-hoster links, ...",
+    "authRequired": false,
+    "endpoints": {
+      "health": "GET /health",
+      "latest": "GET /api/latest?page=1&perPage=10",
+      "search": "GET /api/search?q=cyberpunk&top=5&hoster=fuckingfast&resolve=false",
+      "detail": "GET /api/detail/:slug?hoster=fuckingfast&resolve=true",
+      "torrent": "GET /api/torrent/:slug (raw .torrent) | /api/torrent/:slug/info (JSON metadata)",
+      "popular": "GET /api/popular?period=month&limit=10",
+      "categories": "GET /api/categories",
+      "category": "GET /api/category/:slugOrId?page=1&perPage=10",
+      "decryptPaste": "GET|POST /api/paste/decrypt?url=<pasteUrl>",
+      "resolve": "GET /api/resolve?url=<fuckingfastUrl> | POST /api/resolve { urls: [...] }",
+      "batch": "POST /api/batch { urls: [...], concurrency: 4, hoster: \"fuckingfast\" }"
+    }
+  }
+
+authRequired reflects whether FITGIRL_API_KEY / apiKey is configured.
+
+
+4.2 GET /health and GET /api/health - Health check
+--------------------------------------------------
+Auth required: NO (both /health and /api/health are public).
+Methods: GET only.
+
+Example:
+  curl.exe http://localhost:3000/health
+
+Response 200:
+  {
+    "ok": true,
+    "status": "ok",
+    "version": "2.0.0",
+    "uptimeSeconds": 42,
+    "timestamp": "2026-12-29T12:34:56.789Z",
+    "debridConfigured": false
+  }
+
+Use debridConfigured to verify a DEBRID_TOKEN is loaded by the running server.
+(Note: debridConfigured only checks that a token string is present - it does not
+validate with Real-Debrid/AllDebrid that the token is still active or has credit.)
+
+
+4.3 GET /api/latest - Latest repacks
+------------------------------------
+Auth required: YES (when apiKey set). Method: GET only.
+
+Query parameters:
+  page          integer, default 1
+  perPage       integer, default 10 (or per_page; clamped 1..100 by client)
+  per_page      alias for perPage (perPage wins if both set)
+  category      optional WordPress category ID(s) passed to WP posts `categories`
+  onlyGames     boolean, default false. When 1/true, non-game posts (Updates Digest,
+                Russian Movies category, Inquery titles, etc. as flagged by isGame)
+                are filtered out of `results`. Note `total` still reflects WP's
+                unfiltered total count of matching posts.
+  fresh         boolean, default false (1 bypasses cache)
+
+Response 200 (merged at top level with ok: true):
+  {
+    "ok": true,
+    "type": "latest",
+    "page": 1,
+    "perPage": 5,
+    "total": 1200,
+    "totalPages": 240,
+    "results": [ PostSummary, ... ]
+  }
+
+PostSummary fields are documented in 6.16. They include title, slug, url, date,
+modified, cover, isGame, genres, companies, languages, original_size, repack_size,
+originalSizeBytes, repackSizeBytes, repackMinSizeBytes, excerpt, etc.
+Latest results do NOT include full `downloads` (use /api/detail or /api/search top).
+
+Examples:
+  curl.exe "http://localhost:3000/api/latest?page=1&perPage=5&onlyGames=1"
+
+
+4.4 GET|POST /api/search - Ranked search + enriched top N
+---------------------------------------------------------
+Auth required: YES (when apiKey set). Methods: GET or POST.
+
+Parameters (query params for GET; JSON or form body for POST; body fields take
+priority for q/top/perPage/etc.):
+  q (or query)       string, REQUIRED. Empty/missing -> 400 MISSING_QUERY.
+  top                integer, default 5 (or server defaultSearchTop).
+                     0, "0", false, "false" -> 0 (disables `top` enrichment; `top` is []).
+                     Note: Number(top) is used otherwise, so pass a non-negative integer.
+  withDownloads      boolean, default true (query alias: downloads). When false, `top`
+                     items are plain PostSummary objects without fetching details.
+  hoster             string, e.g. "fuckingfast" or "fuckingfast,magnet". Filters the
+                     download buckets inside each enriched item in `top`.
+  resolve            false | true | hoster string ('fuckingfast', 'all', ...).
+                     Resolves direct links on enriched `top` items (main parts only
+                     unless client resolveOptional were set - REST search passes
+                     hoster/decryptPastes/torrent/resolve, NOT resolveOptional).
+  decryptPastes      boolean, default undefined (client default false). Decrypts
+                     filehoster pastes inside each enriched `top` item.
+  torrent            boolean, default false. Extracts .torrent metadata into
+                     downloads.torrentFiles for each enriched `top` item.
+  includeNonGames    boolean, default false. Allow non-game notices in `top`.
+  requireLinks       true (default), false, or "strict".
+                     true     : prefer link-bearing results, pad with link-less
+                                stubs up to `top` if not enough link-bearing games exist.
+                     "strict" : never pad with link-less results (`top` may have
+                                fewer than requested items).
+                     false    : pure relevance ranking order without link checks.
+  page               integer, default 1 (page of `results`, not `top`).
+  perPage / per_page integer, default 10 (max 100).
+  titleOnly          boolean, default true (search post titles; pass 0/false to also
+                     allow searching full content in the primary WP query).
+  concurrency        integer, default client default (4). Parallel detail fetches
+                     during `top` enrichment.
+  fresh              boolean, default false.
+
+Library-only search options NOT forwarded by REST /api/search:
+  category/categoryId, expandTop, maxResolve, resolveOptional, resolveConcurrency
+  are NOT read by the /api/search route. If you need those per-item options over REST,
+  call /api/search with top=0 to get candidates, then POST /api/batch with your
+  desired detail options (which supports maxResolve, resolveOptional, etc.).
+  format             "compact" (or compact=1 / compact=true) -> `top` items are
+                     converted to the compact detail shape (see compactDetail below).
+
+How `top` is built (important for bot authors):
+  - Non-game notices (Inquery, Updates Digest, etc.) are excluded unless
+    includeNonGames is true.
+  - Ranked by title relevance (exact/main-title match beats body mentions; ties
+    broken by most recently modified date). Multi-tier fallback widens the candidate
+    pool (full-content search, then longest keyword title search) if too few title
+    matches exist.
+  - Candidates that actually have download links matching your hoster filter are
+    placed first (see requireLinks above).
+  - results array is always the raw WP matching summaries (unfiltered by isGame and
+    unenriched), for transparency.
+
+Response 200:
+  {
+    "ok": true,
+    "type": "search",
+    "query": "cyberpunk",
+    "page": 1,
+    "perPage": 10,
+    "total": 6,
+    "totalPages": 1,
+    "results": [ PostSummary, ... ],
+    "top": [ Detail_or_CompactDetail, ... ]
+  }
+
+If enrichment of an individual `top` candidate fails (e.g. a post vanished between
+search and detail fetch), that slot becomes a PostSummary with a `downloadsError`
+string instead of `downloads`. Check `item.downloads` before reading link arrays.
+
+Examples:
+  curl.exe "http://localhost:3000/api/search?q=cyberpunk&top=5&hoster=fuckingfast&format=compact"
+  curl.exe "http://localhost:3000/api/search?q=reanimal&top=2&hoster=fuckingfast,magnet&requireLinks=strict"
+
+  curl.exe -X POST "http://localhost:3000/api/search" ^
+    -H "Content-Type: application/json" ^
+    -d "{\"q\":\"cyberpunk\",\"top\":3,\"hoster\":\"fuckingfast\",\"format\":\"compact\"}"
+
+(In bash replace the ^ line continuations and escape inner JSON quotes as normal.)
+
+
+4.5 GET /api/detail/:slug and GET /api/detail?url=...
+-----------------------------------------------------
+Auth required: YES (when apiKey set). Method: GET only.
+
+Specifying which game/post:
+  - Path:   /api/detail/cyberpunk-2077
+            /api/detail/reanimal
+            /api/detail/12345                    (numeric WordPress post ID)
+            /api/detail/pop-repacks               (falls back to WP pages)
+            /api/detail/https%3A%2F%2Ffitgirl-repacks.site%2Freanimal%2F
+  - Query (used when path segment after /api/detail is empty):
+            ?slug=reanimal    or    ?url=<full post URL>   or    ?id=12345
+  - Priority when path is empty: slug, then url, then id.
+  - Missing target -> 400 MISSING_SLUG. Unmatched target -> 404 NOT_FOUND.
+
+Lookup order inside the library (useful to know for custom permalinks):
+  1) Numeric input -> WP post by ID (include=<id>). Non-numeric -> WP post by slug.
+  2) Fallback to WordPress PAGES by slug (e.g. pop-repacks). Such results have
+     sourceType: "page" (and type: "page").
+  3) If input was a full URL on the FitGirl domain, direct HTML <article> scrape
+     fallback (sourceType: "html-fallback", id: null).
+
+Detail-specific query parameters:
+  hoster              e.g. "fuckingfast", "datanodes,filekeeper", "fuckingfast,magnet",
+                      "fuckingfast,torrent", "all". Applies hoster filter rule (2.6).
+  linksOnly           boolean (1/true). Also triggered by format=links or flat=1.
+                      Returns flat URL strings instead of full detail object.
+  format              "compact" -> compact detail response (see below).
+  resolve             false | true | "fuckingfast" | "datanodes" | "all" etc.
+  resolveOptional     boolean, default false. When 1/true, also resolve optional
+                      files (fg-selective-*, bonus OST).
+  maxResolve          integer, default 100. Max number of links to resolve per post.
+  resolveConcurrency  integer, default 4. Parallel resolve jobs for this detail.
+  verifyResolve       boolean, default true (alias: verify). Check resolved CDN URL
+                      with a 1-byte Range request.
+  decryptPastes       boolean, default false. Decrypt filehoster PrivateBin pastes
+                      and merge extra mirror links into downloads.
+  torrent             boolean, default false (aliases: torrentFile, extractTorrent).
+                      Decrypt .torrent pastes and populate downloads.torrentFiles.
+  pasteConcurrency    integer, default 3. Parallel paste decryptions.
+  fetchMetadata       boolean, default true. When resolving captcha-gated hosters,
+                      fetch filename/size from their HTML pages.
+  fresh / noCache     boolean, default false. Bypass cached responses.
+
+Three response formats (PICK ONE - they have different envelopes!):
+If you combine flags, priority is: linksOnly (or format=links / flat=1) FIRST, then
+format=compact, otherwise default full detail.
+
+  A) Default (no linksOnly, no format=compact):
+     {
+       "ok": true,
+       "type": "detail",
+       "data": { ...FULL DETAIL OBJECT... }
+     }
+     The detail fields are inside `data`, NOT at the top level of the response.
+     Inside data you get title, slug, id, url, date, modified, cover, screenshots,
+     repackFeatures, metadata, version, repackNumber, isGame, discussionUrl,
+     downloads, plus shortcuts data.linksByHoster, data.magnetUrl, data.torrentFiles.
+
+  B) format=compact:
+     {
+       "ok": true,
+       "type": "detail",
+       "format": "compact",
+       "data": {
+         "id": 12345,
+         "slug": "cyberpunk-2077",
+         "title": "Cyberpunk 2077 ...",
+         "url": "https://fitgirl-repacks.site/cyberpunk-2077/",
+         "cover": "https://...",
+         "original_size": "150 GB",
+         "repack_size": "61.8 GB",
+         "magnetUrl": "magnet:?xt=urn:btih:...",
+         "infoHash": "847ade...",
+         "discussionUrl": "https://cs.rin.ru/...",
+         "linksByHoster": { "fuckingfast": ["https://fuckingfast.co/...", ...], ... },
+         "downloads": {
+           "fuckingfast": [ { "url": "...", "filename": "...rar", "optional": false,
+                              "partNumber": 1, "directUrl": "...(only if resolved)...",
+                              "sizeBytes": 2097152000 } ],
+           "datanodes": [ ... ],
+           "filekeeper": [ ... ],
+           "byHoster": { ... compact link objects per hoster ... },
+           "magnets": [ "magnet:?xt=..." ],
+           "torrentFiles": [ ... ]
+         }
+       }
+     }
+     Compact link objects keep: url, filename, optional, partNumber, and add
+     directUrl (if resolved) and sizeBytes (directSizeBytes or sizeBytes if present).
+     Note: linksByHoster always contains PAGE urls, even when resolved.
+
+  C) linksOnly=1 (or format=links or flat=1):
+     With hoster set -> `data` is a FLAT array of URL strings (includes optional links):
+     {
+       "ok": true,
+       "type": "links",
+       "hoster": "fuckingfast",
+       "data": [
+         "https://fuckingfast.co/...#part1.rar",
+         "https://fuckingfast.co/...#part2.rar"
+       ]
+     }
+     Without hoster -> `data` is a linksByHoster map object and `hoster` is null:
+     {
+       "ok": true,
+       "type": "links",
+       "hoster": null,
+       "data": {
+         "fuckingfast": ["https://..."],
+         "datanodes": ["https://..."],
+         ...
+       }
+     }
+
+COMMON PITFALL - linksOnly + resolve:
+  `linksOnly` reads linksByHoster, which always holds original page URLs (l.url),
+  never l.directUrl. So combining linksOnly=1 with resolve=true still returns
+  https://fuckingfast.co/... page links!
+  To get direct CDN links via REST use ONE of:
+    1) GET /api/detail/reanimal?hoster=fuckingfast&resolve=fuckingfast
+       (WITHOUT linksOnly) and read response.data.downloads.fuckingfast[].directUrl
+       (or with format=compact read response.data.downloads.fuckingfast[].directUrl
+       or response.data.downloads.byHoster.fuckingfast[].directUrl). Filter items
+       where link.directUrl is truthy.
+    2) POST /api/resolve with {"urls": [...pageUrls...]} and read results[].directUrl.
+       This is ideal when you already cached page URLs and only want direct links
+       for the parts a user actually wants to download.
+
+Examples:
+  curl.exe "http://localhost:3000/api/detail/reanimal?hoster=fuckingfast&linksOnly=1"
+  curl.exe "http://localhost:3000/api/detail/cyberpunk-2077?format=compact"
+  curl.exe "http://localhost:3000/api/detail/cyberpunk-2077?hoster=fuckingfast&decryptPastes=1&torrent=1"
+  curl.exe "http://localhost:3000/api/detail/reanimal?hoster=fuckingfast&resolve=fuckingfast&format=compact"
+
+
+4.6 GET|HEAD /api/torrent/:slug - Raw .torrent download and JSON metadata
+-------------------------------------------------------------------------
+Auth required: YES (when apiKey set). Methods: GET and HEAD.
+
+Target selection (priority order):
+  1) Path segment(s) after /api/torrent/ (with trailing "/info" stripped for JSON).
+       /api/torrent/reanimal
+       /api/torrent/reanimal/info
+  2) Query parameters if path is empty:
+       ?slug=reanimal   or   ?url=<postUrl>   or   ?post=<slugOrUrl>
+       or directly a PrivateBin paste URL:  ?pasteUrl=<urlEncodedPasteUrlWithHashKey>
+  3) Missing target -> 400 MISSING_INPUT.
+
+Behavior of target:
+  - If target starts with http://paste. or https://paste. it is treated directly as a
+    PrivateBin paste URL (no post lookup needed).
+  - Otherwise it is resolved as a game slug/URL/ID via getDetail(), and its
+    downloads.torrentPastes list is searched.
+  - If the game has no .torrent pastes -> 404 NOT_FOUND ("No .torrent paste found...").
+  - If the paste has no file attachment -> 404 NOT_FOUND ("Paste has no .torrent...").
+
+Query parameters:
+  index        integer >= 0 (default 0). Which .torrent paste to use if multiple.
+  infoHash     string (40-char hex). Picks the paste whose parsed .torrent infoHash
+               matches this value (searches pastes in order). Ignored when pasteUrl
+               is explicitly given in options, and overrides index when found.
+  pasteUrl     string. Override the specific PrivateBin paste URL to fetch.
+               URL-encode it so its #key fragment survives!
+  files        boolean, default true (1). Pass files=0 to omit file list / info.
+               NOTE: in the current implementation includeFileList: false causes
+               `info` to be OMITTED ENTIRELY from the JSON response (not just files).
+  meta         boolean (1/true). Return JSON metadata instead of binary download.
+  format       "json" also forces JSON metadata response (equivalent to meta=1).
+  fresh        boolean, default false. Bypass cached post/paste data.
+
+A) RAW .torrent FILE RESPONSE (default when meta!=1 and no /info suffix):
+  HTTP 200 headers:
+    Content-Type: application/x-bittorrent
+    Content-Length: <byte length of .torrent file>
+    Content-Disposition: attachment; filename="<ascii_safe>"; filename*=UTF-8''<encoded>
+    X-Info-Hash: <40-char lowercase hex infohash>
+    Cache-Control: public, max-age=600
+    Access-Control-Expose-Headers: Content-Disposition, Content-Length, X-Info-Hash
+  Body: exact byte-for-byte .torrent file (verified bencode infoHash on parsing).
+  HEAD requests return the same headers and an empty body - great for download
+  managers probing file size and filename.
+
+  Download with curl preserving the server filename (-O -J):
+    curl.exe -L -O -J "http://localhost:3000/api/torrent/reanimal"
+
+  Or save to a specific filename:
+    curl.exe -L -o game.torrent "http://localhost:3000/api/torrent/reanimal"
+
+B) JSON METADATA RESPONSE (/info suffix, ?meta=1, or ?format=json):
+  {
+    "ok": true,
+    "filename": "REANIMAL [FitGirl Repack].torrent",
+    "infoHash": "fe585b4e878050009c5d5de97b2a965cf6f1504c",
+    "magnet": "magnet:?xt=urn:btih:fe585b...&dn=...&tr=...",
+    "sizeBytes": 15728640000,
+    "size": "14.6 GB",
+    "fileCount": 9,
+    "bufferSize": 25314,
+    "pasteUrl": "https://paste.fitgirl-repacks.site/?...#...",
+    "postUrl": "https://fitgirl-repacks.site/reanimal/",
+    "postTitle": "REANIMAL ...",
+    "info": {
+      "name": "REANIMAL [FitGirl Repack]",
+      "infoHash": "fe585b...",
+      "magnet": "magnet:?xt=urn:btih:...",
+      "totalSize": 15728640000,
+      "totalSizeFormatted": "14.6 GB",
+      "fileCount": 9,
+      "isMultiFile": true,
+      "files": [ { "path": "...", "relativePath": "...", "sizeBytes": 123, "size": "..." } ],
+      "pieceLength": 4194304,
+      "piecesCount": 3747,
+      "private": false,
+      "announce": "udp://...",
+      "trackers": ["udp://...", ...],
+      "creationDate": "2025-02-...",
+      "comment": "...",
+      "createdBy": "..."
+    }
+  }
+
+  Example (without info field):
+    curl.exe "http://localhost:3000/api/torrent/cyberpunk-2077?meta=1&files=0"
+  Example (specific infoHash on a post with multiple torrent pastes):
+    curl.exe "http://localhost:3000/api/torrent/cyberpunk-2077/info?infoHash=847ade80641d57b5cd77da6640b90f14408aa7d8"
+  Example (directly from a paste URL):
+    $p = [uri]::EscapeDataString('https://paste.fitgirl-repacks.site/?PASTEID#KEY')
+    curl.exe "http://localhost:3000/api/torrent/?pasteUrl=$p&meta=1"
+
+
+4.7 GET /api/popular - Popular repacks
+-------------------------------------
+Auth required: YES (when apiKey set). Method: GET only.
+
+Source: scraped from FitGirl's popular-repacks page (Jetpack Top Posts widgets), with
+a fallback to WordPress pages endpoint for pop-repacks if needed.
+
+Query parameters:
+  period   'all' (default) | 'month' | 'week' | 'day'.
+           Aliases accepted: monthly, weekly, daily, today (mapped to month/week/day).
+  limit    positive integer. Limits `results` array length (does NOT truncate the
+           month/week/day arrays).
+  fresh    boolean, default false.
+
+Response 200:
+  {
+    "ok": true,
+    "type": "popular",
+    "period": "week",
+    "total": 10,
+    "totalAvailable": 30,
+    "groups": [
+      { "key": "month", "title": "Most Popular Repacks of the Month", "count": 10 },
+      { "key": "week",  "title": "Most Popular Repacks of the Week",  "count": 10 },
+      { "key": "day",   "title": "Today’s Most Popular Repacks",       "count": 10 }
+    ],
+    "month":   [ PopularItem, ... ],
+    "week":    [ PopularItem, ... ],
+    "day":     [ PopularItem, ... ],
+    "results": [ PopularItem, ... ]
+  }
+
+  PopularItem shape:
+    {
+      "rank": 1,                // 1-based position within its group
+      "title": "Game Title",
+      "slug": "game-slug",
+      "url": "https://fitgirl-repacks.site/game-slug/",
+      "cover": "https://...",    // cleaned image URL (or null)
+      "coverThumb": "https://...", // raw src attribute URL (or null)
+      "group": "Most Popular Repacks of the Week",
+      "period": "week"
+    }
+
+  Notes:
+    - `month`, `week`, and `day` arrays are ALWAYS included in full regardless of
+      `period`. Use `results` for the filtered/limited view (or `month`/`week`/`day`
+      directly if you want all three lists for tabs in a UI).
+    - `total` = results.length; `totalAvailable` = deduplicated count across all groups.
+    - `groups` lists all parsed groups (even if you filtered by period).
+    - Item counts depend on FitGirl's live page. The site currently displays 10 items
+      per period group (do NOT hardcode 50/30/10).
+
+Example:
+  curl.exe "http://localhost:3000/api/popular?period=week&limit=10"
+
+
+4.8 GET /api/categories - All WordPress categories
+--------------------------------------------------
+Auth required: YES (when apiKey set). Method: GET only.
+
+Query parameters:
+  fresh   boolean, default false (otherwise cached for 30 minutes).
+
+Response 200:
+  {
+    "ok": true,
+    "type": "categories",
+    "total": 25,
+    "categories": [
+      {
+        "id": 5,
+        "name": "Lossless Repack",
+        "slug": "lossless-repack",
+        "count": 400,
+        "url": "https://fitgirl-repacks.site/category/lossless-repack/"
+      }
+    ]
+  }
+
+Example:
+  curl.exe "http://localhost:3000/api/categories"
+
+
+4.9 GET /api/category/:slugOrId - Posts in a category
+-----------------------------------------------------
+Auth required: YES (when apiKey set). Method: GET only.
+
+Target (slug or numeric WordPress category ID):
+  - Path:  /api/category/lossless-repack  or  /api/category/5
+  - Query (when path empty): ?slug=lossless-repack or ?id=5
+  - Missing -> 400 MISSING_CATEGORY. Unknown slug -> 404 NOT_FOUND.
+  Numeric ID note: a numeric category ID is accepted directly; if it is not in the
+  cached first-100 category list, `category` is returned as { id: <num>, name: "<num>",
+  slug: "<num>" } and WP simply returns whatever posts belong to that ID (possibly []).
+
+Query parameters:
+  page           integer, default 1
+  perPage        integer, default 10 (or per_page; clamped 1..100)
+  per_page       alias for perPage
+  fresh          boolean, default false
+
+Response 200:
+  {
+    "ok": true,
+    "type": "category",
+    "category": { "id": 5, "name": "Lossless Repack", "slug": "lossless-repack" },
+    "page": 1,
+    "perPage": 5,
+    "total": 400,
+    "totalPages": 80,
+    "results": [ PostSummary, ... ]
+  }
+
+Examples:
+  curl.exe "http://localhost:3000/api/category/lossless-repack?page=1&perPage=5"
+  curl.exe "http://localhost:3000/api/category/5?perPage=5"
+
+
+4.10 GET|POST /api/paste/decrypt (alias /api/paste)
+--------------------------------------------------
+Auth required: YES (when apiKey set). Methods: GET or POST.
+Aliases: /api/paste/decrypt and /api/paste behave identically.
+
+URL format expected:
+  https://paste.fitgirl-repacks.site/?<pasteId>#<base58Key>
+  Also accepted by the underlying parser: ?pasteid=<id>#<key>, /paste/<id>#<key>,
+  and bare "<id>#<key>" strings (assumes default paste host). Encrypted pastes
+  REQUIRE the #<base58Key> fragment - without the key the ciphertext cannot be read.
+
+CRITICAL: URL-encode paste URLs in GET query strings! The #key fragment is not sent
+to the REST server unless encoded as %23.
+
+Parameters (body fields or query params):
+  url / pasteUrl             string, REQUIRED. Either name works (body.url ||
+                             body.pasteUrl || query.url || query.pasteUrl).
+                             Missing -> 400 MISSING_PASTE_URL.
+  linksOnly                  boolean, default false.
+  includeAttachmentBase64    boolean, default false. If paste has a file attachment,
+                             adds attachmentBase64 (base64 string of raw bytes) to
+                             the JSON result so you can decode it in any language.
+  fresh                      boolean, default false.
+  hosterHint                 string (default ''). Optional hoster hint passed to
+                             link classification (helps tag links when paste text
+                             doesn't make hoster obvious).
+  raw                        QUERY ONLY boolean (raw=1). Also attachment=1 works.
+                             Returns the raw attachment bytes instead of JSON.
+                             NOTE: raw/attachment flags are read from query string
+                             only, not from POST JSON body.
+
+Response 1 - Normal JSON (default):
+  {
+    "ok": true,
+    "id": "<pasteId>",
+    "url": "https://paste.fitgirl-repacks.site/?<pasteId>#<key>",
+    "format": "markdown",
+    "text": "<decrypted plaintext of the paste>",
+    "linkCount": 12,
+    "links": [
+      { "url": "https://...", "label": "Part 1", "section": "Main Parts" }
+    ],
+    "hasAttachment": false,
+    "attachmentName": null,
+    "attachmentMime": null,
+    "attachmentSize": 0,
+    // "torrent" key is ONLY present (object) when a .torrent attachment was parsed
+    // (or "torrentError": "<msg>" if a .torrent attachment failed parsing)
+    "byHoster": { "fuckingfast": [ LinkObject... ], ... },
+    "linksByHoster": { "fuckingfast": [ "https://..." ], ... },
+    "magnets": [ "magnet:?xt=..." ],
+    "magnetUrl": "magnet:?xt=..." | null,
+    "magnetInfoHash": "40-char-hex" | null
+    // plus "attachmentBase64": "..." when includeAttachmentBase64=1 and hasAttachment=true
+  }
+
+  Field notes:
+    - `id` is the paste ID (not `pasteId` - key name is `id`).
+    - `url` is the normalized paste URL (overrides the input URL string).
+    - `links` items are simple { url, label, section } objects (section is the last
+      markdown heading "# ..." seen above the link, or null).
+    - `byHoster` contains full LinkObjects (classified into hoster buckets).
+    - `torrent` is included when the attachment filename ends in .torrent or MIME is
+      bittorrent, with full parseTorrent() output (infoHash, magnet, files, etc.).
+      If that .torrent attachment fails bencode parsing, `torrent` is absent and
+      `torrentError` (error message string) is returned instead.
+
+Response 2 - linksOnly=1:
+  {
+    "ok": true,
+    "url": "<the url string you passed in>",
+    "count": 12,
+    "links": [ "https://...", "magnet:?xt=..." ]
+  }
+  Note: `links` in linksOnly mode is `res.links.map(l => l.url)` (all extracted http(s)
+  and magnet URLs in the paste, excluding nested paste URLs only in `byHoster`).
+  By contrast `linksByHoster` excludes magnets and paste URLs.
+
+Response 3 - ?raw=1 or ?attachment=1 (binary attachment download):
+  HTTP 200 with headers:
+    Content-Type: <attachmentMime or application/octet-stream>
+    Content-Length: <bytes>
+    Content-Disposition: attachment; filename="..."; filename*=UTF-8''...
+  Body: exact raw attachment bytes (e.g. the .torrent file).
+  If paste has no attachment: HTTP 404 { ok: false, error: { code: "NO_ATTACHMENT", ... } }.
+
+Errors:
+  - Expired/deleted/password-protected paste: 404 code PASTE_NOT_FOUND.
+  - Paste ID cannot be parsed or key is wrong (AES-GCM auth tag mismatch throws):
+    mapped via statusForError -> typically 502 with code UPSTREAM_ERROR and a message
+    explaining decryption failed.
+
+Examples (PowerShell - properly URL-encoding the #key):
+  $paste = 'https://paste.fitgirl-repacks.site/?abc123#YourBase58KeyHere'
+  $enc = [uri]::EscapeDataString($paste)
+  curl.exe "http://localhost:3000/api/paste/decrypt?url=$enc"
+  curl.exe "http://localhost:3000/api/paste/decrypt?url=$enc&linksOnly=1"
+  curl.exe -L -o out.torrent "http://localhost:3000/api/paste/decrypt?url=$enc&raw=1"
+
+  Or POST JSON (no #fragment escaping problem inside a JSON string!):
+  $body = @{ url = $paste; linksOnly = $true } | ConvertTo-Json
+  Invoke-RestMethod -Method Post -Uri "http://localhost:3000/api/paste/decrypt" `
+    -ContentType "application/json" -Body $body
+
+
+4.11 GET|POST /api/resolve - Resolve one or many URLs
+-----------------------------------------------------
+Auth required: YES (when apiKey set). Methods: GET or POST.
+
+Resolves FuckingFast page URLs into verified https://dl.fuckingfast.co/dl/... CDN URLs.
+Also handles DataNodes/FileKeeper (via debrid/hooks, or returns CAPTCHA_REQUIRED with
+metadata) and passes other URLs through.
+
+Single-URL mode parameters:
+  url             string, required if `urls` not provided. URL-encode in query!
+  verify          boolean, default true. Perform Range bytes=0-0 check to verify CDN
+                  URL, extract exact filename and byte size.
+  fresh           boolean, default false. Ignore direct-link cache (still refreshes it).
+  useDebrid       boolean, default true. Allow calling debrid provider (if configured).
+  fetchMetadata   boolean, default true. Fetch DataNodes/FileKeeper filename/size on
+                  captcha fallback (set 0 to skip page fetches and answer faster).
+
+Batch mode parameters:
+  urls            JSON array of strings (POST body) OR comma-separated string
+                  (query or form body). Whitespace trimmed, empty entries removed.
+                  Max 500 URLs -> more returns 400 TOO_MANY_URLS.
+                  Empty after cleanup -> 400 EMPTY_URLS.
+                  If BOTH `urls` and `url` are provided, `urls` batch mode wins.
+  concurrency     integer, default 4. Parallel URL resolutions within this batch.
+  (Same verify, fresh, useDebrid, fetchMetadata options apply to each URL.)
+  Note: concurrent /api/resolve HTTP calls are also limited server-wide by the
+  maxConcurrentResolves semaphore (default 16), and FuckingFast itself is throttled
+  by FF_CONCURRENCY (default 2) and FF_DELAY_MS (default 300ms).
+
+Resolution result object (fields vary slightly by outcome):
+  Successful FuckingFast resolution:
+    {
+      "originalUrl": "https://fuckingfast.co/l5v9w784brzo#...",
+      "hoster": "fuckingfast",
+      "resolved": true,
+      "directUrl": "https://dl.fuckingfast.co/dl/...",
+      "filename": "REANIMAL_--_fitgirl-repacks.site_--_.part1.rar",
+      "sizeBytes": 2147483648,
+      "size": "2.0 GB",
+      "method": "curl-htmx",           // or "node-htmx", "already-direct", "real-debrid",
+                                       // "alldebrid", "custom-hook"
+      "verified": true,                // true only if Range 0-0 verify succeeded
+      "resolvedAt": "2026-12-29T...",
+      "fromCache": false,
+      "cacheExpiresAt": "2026-12-29T..." // present on freshly resolved cached items
+    }
+    Extra optional fields on FuckingFast success:
+      - If verify=true ran but the Range check returned non-200/206: `verified` is
+        false and `verifyStatus` holds the HTTP status (or `verifyError` if it threw),
+        while `resolved` is still true (the /go redirect itself succeeded).
+    On a cache hit: fromCache is true (and cacheExpiresAt is from the cached object).
+    Only SUCCESSFUL resolutions (resolved: true) are stored in the direct-link cache.
+    Failures (Cloudflare challenge, 404, CAPTCHA_REQUIRED, etc.) are NOT cached, so
+    retrying a failed URL immediately does a fresh upstream attempt.
+
+  DataNodes / FileKeeper without debrid (or with useDebrid=false):
+    {
+      "originalUrl": "https://datanodes.to/...",
+      "hoster": "datanodes",
+      "pageUrl": "https://datanodes.to/download?f=...",
+      "resolved": false,
+      "directUrl": null,
+      "code": "CAPTCHA_REQUIRED",
+      "reason": "captcha_required",
+      "hasCaptcha": true,
+      "filename": "...part1.rar",
+      "sizeBytes": 2097152000,
+      "size": "2.0 GB",
+      "message": "Free downloads on DataNodes require a Cloudflare Turnstile captcha...",
+      "fromCache": false
+    }
+    Note: `fromCache` is always present on resolver results (false on non-cached
+    outcomes). If debrid fails on DataNodes/FileKeeper, code is instead
+    'DEBRID_UNRESTRICT_FAILED' with an extra `debridError` message field.
+
+  Other non-resolvable URL (and debrid not applicable):
+    {
+      "originalUrl": "https://example.com/file",
+      "hoster": "other",
+      "resolved": false,
+      "directUrl": "https://example.com/file",
+      "passthrough": true,
+      "code": "NOT_A_RESOLVABLE_HOST",
+      "message": "URL is not a FuckingFast page URL; returning original URL unchanged."
+    }
+
+  Single response envelope (HTTP 200):
+    Top-level fields are BOTH spread at the root AND copied into `result`:
+    {
+      "ok": true,
+      "originalUrl": "...", "hoster": "fuckingfast", "resolved": true,
+      "directUrl": "https://dl.fuckingfast.co/dl/...", "filename": "...",
+      "sizeBytes": 123, "size": "...", "method": "curl-htmx", "verified": true,
+      "resolvedAt": "...", "fromCache": false,
+      "result": { ...same fields as above... }
+    }
+
+  Batch response envelope (HTTP 200):
+    {
+      "ok": true,
+      "total": 3,
+      "resolvedCount": 2,
+      "results": [ <result object>, <result object>, <result object> ]
+    }
+    `results` order matches input `urls` order (mapLimit preserves input order).
+    failed items appear in `results` with resolved: false and their own code/error.
+
+Examples:
+  # Single via GET (URL-encode the inner URL)
+  curl.exe "http://localhost:3000/api/resolve?url=https%3A%2F%2Ffuckingfast.co%2Fl5v9w784brzo"
+
+  # Single via POST
+  curl.exe -X POST "http://localhost:3000/api/resolve" -H "Content-Type: application/json" -d "{\"url\":\"https://fuckingfast.co/l5v9w784brzo\"}"
+
+  # Batch via POST
+  curl.exe -X POST "http://localhost:3000/api/resolve" -H "Content-Type: application/json" -d "{\"urls\":[\"https://fuckingfast.co/aaa\",\"https://fuckingfast.co/bbb\"],\"concurrency\":2}"
+
+  # DataNodes fast metadata check without fetching page (verify off too)
+  curl.exe "http://localhost:3000/api/resolve?url=<encodedDnUrl>&fetchMetadata=0"
+
+
+4.12 POST /api/batch - Batch details with fault isolation
+---------------------------------------------------------
+Auth required: YES (when apiKey set). Method: POST ONLY.
+
+Body parameters (JSON recommended):
+  urls / slugs / inputs / items
+                   REQUIRED non-empty array of slugs, URLs, or numeric IDs (strings/numbers).
+                   Checked in priority order: body.urls || body.slugs || body.inputs || body.items.
+                   Max 200 items -> 400 TOO_MANY_ITEMS. Missing/not array/empty -> 400 MISSING_LIST.
+  concurrency      integer 1..20 (default 4, clamped). Parallel getDetail calls.
+  compact          boolean (JSON true/false, default falsy). When true, each successful
+                   item's `data` is transformed with compactDetail. Pass an actual
+                   JSON boolean (true), not string "false".
+  Detail options accepted in body (same names as /api/detail query params):
+    hoster, resolve, decryptPastes, torrent (or torrentFile / extractTorrent),
+    resolveOptional, maxResolve, resolveConcurrency, pasteConcurrency,
+    fresh (or noCache), linksOnly (or format: "links" / flat: true),
+    fetchMetadata, verifyResolve (or verify).
+
+Fault isolation:
+  - Individual failures (like a bad slug returning NOT_FOUND) NEVER reject the batch.
+  - HTTP status for the overall response is 200 as long as the batch request itself
+    was valid and executed.
+  - Server-wide batch semaphore defaults to maxConcurrentBatches = 3 simultaneous
+    batch requests; additional batch requests queue.
+
+Response 200:
+  {
+    "ok": true,
+    "total": 3,
+    "succeeded": 2,
+    "failed": 1,
+    "results": [
+      {
+        "ok": true,
+        "input": "cyberpunk-2077",
+        "data": { ...Detail or compact detail... },
+        "elapsedMs": 842
+      },
+      {
+        "ok": true,
+        "input": "reanimal",
+        "data": { ... },
+        "elapsedMs": 311
+      },
+      {
+        "ok": false,
+        "input": "missing-game",
+        "error": "Repack/post not found for: missing-game",
+        "code": "NOT_FOUND",
+        "status": 404,
+        "elapsedMs": 205
+      }
+    ]
+  }
+  `results` order matches the input array order.
+
+Example (bash):
+  curl -X POST http://localhost:3000/api/batch \
+    -H "Content-Type: application/json" \
+    -H "Authorization: Bearer my-secret" \
+    -d '{"slugs":["cyberpunk-2077","reanimal","missing-game"],"concurrency":3,"hoster":"fuckingfast","compact":true}'
+
+Example (PowerShell):
+  $body = @{
+    slugs = @('cyberpunk-2077', 'reanimal', 'missing-game')
+    concurrency = 3
+    hoster = 'fuckingfast'
+    compact = $true
+  } | ConvertTo-Json
+  Invoke-RestMethod -Method Post -Uri "http://localhost:3000/api/batch" -ContentType "application/json" -Body $body
+
+
+4.13 Exact JSON envelope summary (which endpoints wrap in "data")
+-----------------------------------------------------------------
+A frequent integration bug is reading response.title or response.top when fields
+are nested under data, or vice versa. Memorize this table:
+
+  Endpoint                             Top-level JSON fields
+  -----------------------------------  ---------------------------------------------
+  GET /                                { ok, name, version, ..., endpoints }
+  GET /health, /api/health             { ok, status, version, uptimeSeconds, ... }
+  GET /api/latest                      { ok: true, ...getLatestResult }  -> .results
+  GET/POST /api/search                 { ok: true, ...searchResult }     -> .top, .results
+  GET /api/detail/:slug (default)      { ok: true, type: 'detail', data } -> data.downloads...
+  GET /api/detail/:slug?format=compact { ok: true, type, format, data }   -> data.downloads...
+  GET /api/detail/:slug?linksOnly=1    { ok: true, type: 'links', hoster, data } -> data (array or map)
+  GET /api/torrent/:slug/info          { ok: true, filename, infoHash, info, ... } (no data wrapper)
+  GET /api/torrent/:slug (raw)         BINARY application/x-bittorrent (not JSON)
+  GET /api/popular                     { ok: true, ...getPopularResult } -> .results, .month...
+  GET /api/categories                  { ok: true, type: 'categories', total, categories }
+  GET /api/category/:id                { ok: true, type: 'category', category, results, ... }
+  /api/paste/decrypt (normal JSON)     { ...decryptPasteResult, ok: true } (fields at top level)
+  /api/paste/decrypt?linksOnly=1       { ok: true, url, count, links }
+  /api/paste/decrypt?raw=1             BINARY attachment bytes (not JSON)
+  /api/resolve (single)                { ok: true, ...resultFields, result: { ...resultFields } }
+  /api/resolve (batch)                 { ok: true, total, resolvedCount, results }
+  POST /api/batch                      { ok: true, total, succeeded, failed, results }
+  Any error                            { ok: false, error: { code, message } }
+
+Tip: When consuming a JSON endpoint programmatically, a small helper saves debugging:
+  - Check `if (!json.ok)` -> throw/return error using `json.error?.code` and `json.error?.message`.
+  - For detail endpoints, work on `const detail = json.data;`.
+  - For batch/resolve arrays, check per-item `item.ok` / `item.resolved`.
+
+
+--------------------------------------------------------------------------------
+SECTION 5: CALLING THE REST API FROM CODE
+--------------------------------------------------------------------------------
+
+5.1 JavaScript / Node.js fetch examples
+---------------------------------------
+Works on Node 18.17+ (built-in global fetch, FormData, Blob). Zero packages needed.
+
+  // fg-rest-client.js - tiny reusable wrapper around the REST API
+  class FitGirlRestClient {
+    constructor({ baseUrl = 'http://localhost:3000', apiKey = null } = {}) {
+      this.baseUrl = baseUrl.replace(/\/+$/, '');
+      this.apiKey = apiKey;
+    }
+
+    headers(extra = {}) {
+      const h = { ...extra };
+      if (this.apiKey) h.Authorization = `Bearer ${this.apiKey}`;
+      return h;
+    }
+
+    async request(path, { method = 'GET', query, body } = {}) {
+      const url = new URL(this.baseUrl + path);
+      if (query) {
+        for (const [k, v] of Object.entries(query)) {
+          if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+        }
+      }
+      const res = await fetch(url, {
+        method,
+        headers: this.headers(body ? { 'Content-Type': 'application/json' } : {}),
+        body: body ? JSON.stringify(body) : undefined
+      });
+
+      const ctype = res.headers.get('content-type') || '';
+      if (ctype.includes('application/x-bittorrent') || !ctype.includes('json')) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return {
+          buffer: buf,
+          filename: res.headers.get('content-disposition') || '',
+          infoHash: res.headers.get('x-info-hash') || null
+        };
+      }
+
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        const err = new Error(json.error?.message || `HTTP ${res.status}`);
+        err.code = json.error?.code || 'HTTP_ERROR';
+        err.status = res.status;
+        throw err;
+      }
+      return json;
+    }
+
+    // High-level convenience helpers built on the endpoints
+    async search(query, opts = {}) {
+      return this.request('/api/search', { query: { q: query, ...opts } });
+    }
+
+    async getPageUrls(slug, hoster = 'fuckingfast') {
+      const r = await this.request(`/api/detail/${encodeURIComponent(slug)}`, {
+        query: { hoster, linksOnly: 1 }
+      });
+      return r.data; // string[] when hoster is set
+    }
+
+    async getDirectUrls(slug, { hoster = 'fuckingfast', includeOptional = false } = {}) {
+      // Use detail with resolve (NOT linksOnly - linksOnly returns page URLs)
+      const r = await this.request(`/api/detail/${encodeURIComponent(slug)}`, {
+        query: { hoster, resolve: hoster, format: 'compact' }
+      });
+      const arr = r.data.downloads.byHoster?.[hoster] ||
+        (hoster === 'fuckingfast' ? r.data.downloads.fuckingfast : []) || [];
+      return arr
+        .filter((l) => l.directUrl && (includeOptional || !l.optional))
+        .map((l) => l.directUrl);
+    }
+
+    async downloadTorrent(slug, opts = {}) {
+      return this.request(`/api/torrent/${encodeURIComponent(slug)}`, { query: opts });
+    }
+  }
+
+  module.exports = { FitGirlRestClient };
+
+  // Usage example (run with: node fg-rest-client.js after uncommenting or importing)
+  if (require.main === module) {
+    (async () => {
+      const fg = new FitGirlRestClient({
+        baseUrl: 'http://localhost:3000',
+        apiKey: process.env.FITGIRL_API_KEY || null
+      });
+
+      const pageUrls = await fg.getPageUrls('reanimal');
+      console.log('Main+optional page links count:', pageUrls.length);
+
+      const direct = await fg.getDirectUrls('reanimal');
+      console.log('Direct CDN links (main parts only):', direct);
+
+      const t = await fg.downloadTorrent('reanimal');
+      require('node:fs').writeFileSync(t.filename || 'game.torrent', t.buffer);
+      console.log('Saved .torrent with infohash', t.infoHash);
+    })().catch(console.error);
+  }
+
+URLSearchParams note in the helper above:
+  new URL(...) + url.searchParams.set(...) automatically percent-encodes values,
+  including `#` inside paste URLs or FuckingFast URLs. That is why using URL/URLSearchParams
+  (or encodeURIComponent) is much safer than manual string concatenation.
+
+
+5.2 Python requests examples
+----------------------------
+Using `requests` (pip install requests - outside this project, in your bot):
+
+  import os
+  import re
+  import requests
+
+  BASE = "http://localhost:3000"
+  HEADERS = {}
+  if os.environ.get("FITGIRL_API_KEY"):
+      HEADERS["Authorization"] = f"Bearer {os.environ['FITGIRL_API_KEY']}"
+
+  # 1. Health
+  r = requests.get(f"{BASE}/health", timeout=30)
+  r.raise_for_status()
+  print("Health:", r.json())
+
+  # 2. Search compact
+  r = requests.get(
+      f"{BASE}/api/search",
+      params={"q": "cyberpunk", "top": 5, "hoster": "fuckingfast", "format": "compact"},
+      headers=HEADERS,
+      timeout=120,
+  )
+  data = r.json()
+  if not data.get("ok"):
+      raise RuntimeError(data)
+  for game in data["top"]:
+      print(game["title"], len(game["linksByHoster"].get("fuckingfast", [])))
+
+  # 3. Download raw .torrent file and extract filename from Content-Disposition
+  r = requests.get(f"{BASE}/api/torrent/reanimal", headers=HEADERS, timeout=120)
+  r.raise_for_status()
+  cd = r.headers.get("Content-Disposition", "")
+  # Prefer filename*=UTF-8''... if present, fallback to filename="..."
+  m_utf8 = re.search(r"filename\*=UTF-8''([^;]+)", cd)
+  m_plain = re.search(r'filename="([^"]+)"', cd)
+  if m_utf8:
+      from urllib.parse import unquote
+      filename = unquote(m_utf8.group(1))
+  elif m_plain:
+      filename = m_plain.group(1)
+  else:
+      filename = "repack.torrent"
+
+  with open(filename, "wb") as f:
+      f.write(r.content)
+  print("Saved", filename, "infohash:", r.headers.get("X-Info-Hash"))
+
+  # 4. Decrypt a PrivateBin paste safely (params= handles #key encoding for you!)
+  paste_url = "https://paste.fitgirl-repacks.site/?PASTEID#BASE58KEY"
+  r = requests.get(
+      f"{BASE}/api/paste/decrypt",
+      params={"url": paste_url},
+      headers=HEADERS,
+      timeout=60,
+  ).json()
+  if r["ok"]:
+      print("Links found:", r["linkCount"])
+      for u in r["linksByHoster"].get("fuckingfast", []):
+          print(" ", u)
+
+  # 5. Batch with partial failures handled
+  r = requests.post(
+      f"{BASE}/api/batch",
+      json={"slugs": ["cyberpunk-2077", "does-not-exist-xyz"], "hoster": "fuckingfast", "compact": True},
+      headers=HEADERS,
+      timeout=120,
+  ).json()
+  for item in r["results"]:
+      if item["ok"]:
+          print("OK:", item["data"]["title"])
+      else:
+          print("FAILED:", item["input"], item["code"], item["error"])
+
+
+5.3 PowerShell examples (Invoke-RestMethod and curl.exe gotchas)
+----------------------------------------------------------------
+PowerShell 5.1 vs PowerShell 7+:
+  - Windows PowerShell 5.1's `curl` is an alias to Invoke-WebRequest and does NOT
+    understand curl flags like -H, -L, -O, -J, -d the same way. Use `curl.exe` when
+    following curl examples.
+  - Invoke-RestMethod is native and cleaner for JSON in PowerShell.
+
+  $base = "http://localhost:3000"
+  $headers = @{}
+  if ($env:FITGIRL_API_KEY) { $headers["Authorization"] = "Bearer $env:FITGIRL_API_KEY" }
+
+  # GET with automatic object encoding of query params
+  $r = Invoke-RestMethod -Uri "$base/api/search" -Headers $headers -Method Get `
+    -Body @{ q = "cyberpunk"; top = 5; hoster = "fuckingfast"; format = "compact" }
+  $r.top | ForEach-Object { $_.title }
+
+  # POST with JSON
+  $body = @{ slugs = @("reanimal", "bad-slug"); hoster = "fuckingfast"; compact = $true } | ConvertTo-Json
+  $b = Invoke-RestMethod -Method Post -Uri "$base/api/batch" -Headers $headers -ContentType "application/json" -Body $body
+  $b.results | Format-Table input, ok, code
+
+  # Download .torrent to file
+  Invoke-WebRequest -Uri "$base/api/torrent/reanimal" -Headers $headers -OutFile "reanimal.torrent"
+  # Or curl.exe with remote header filename:
+  curl.exe -L -O -J -H "Authorization: Bearer $env:FITGIRL_API_KEY" "$base/api/torrent/reanimal"
+
+  # Handling non-2xx errors in PowerShell 7+:
+  try {
+    Invoke-RestMethod -Uri "$base/api/detail/not-a-real-game-xyz" -Headers $headers
+  } catch {
+    # PS7 exposes ErrorDetails.Message containing the JSON error body
+    Write-Host "Request failed: $($_.ErrorDetails.Message)"
+  }
+
+
+5.4 Browser JavaScript (fetch with CORS and API key considerations)
+-------------------------------------------------------------------
+CORS is enabled (`Access-Control-Allow-Origin` defaults to `*`; OPTIONS preflight
+returns 204 with allowed headers Content-Type, Authorization, X-Api-Key).
+
+  // Works from any webpage when CORS_ORIGIN allows it
+  const res = await fetch('http://localhost:3000/api/search?q=hollow%20knight&top=3&format=compact', {
+    headers: { 'x-api-key': 'your-key' } // omit if no API key configured
+  });
+  const data = await res.json();
+
+Security warning for browser apps:
+  Anything shipped to a browser (JavaScript bundle, extension popup, etc.) exposes
+  whatever API key you embed in it. If you deploy this API on a public server, do NOT
+  hardcode FITGIRL_API_KEY in public frontend code. Instead:
+    - Call the API from your own backend/bot (recommended), or
+    - Put it behind your own authenticated backend proxy that injects the key.
+
+
+--------------------------------------------------------------------------------
+SECTION 6: LIBRARY USAGE GUIDE (Node.js require)
+--------------------------------------------------------------------------------
+
+6.1 Importing: default client vs createClient vs new FitGirlClient
+------------------------------------------------------------------
+From inside this project folder:
+  const fitgirl = require('./index');
+
+If installed as a package dependency in another Node project:
+  const fitgirl = require('fitgirl-scraper-pro');
+
+All high-level methods return Promises (async/await recommended). The package is
+CommonJS ("type": "commonjs") and requires Node >= 18.17.
+
+Three ways to call the library:
+
+  Way 1 - Shared default client (zero setup, quickest for scripts/tests):
+
+    const fitgirl = require('./index');
+    const links = await fitgirl.getLinks('reanimal', { hoster: 'fuckingfast' });
+    const detail = await fitgirl.getDetail('cyberpunk-2077');
+
+    Bound convenience methods on defaultClient exposed directly on the module:
+      getLatest, search, findGame, searchTopGames, getDetail, getLinks, getPopular,
+      getCategories, getByCategory, decryptPaste, resolveLink, resolveLinks,
+      getTorrent, getTorrentFileBuffer, batchGetDetails, clearCache
+
+    You can also access fitgirl.defaultClient directly (it is a FitGirlClient instance).
+
+    IMPORTANT CAVEAT about defaultClient and env vars:
+      `defaultClient` is constructed ONCE when you first `require('./index')`.
+      Constructor options like DEBRID_TOKEN, DEBRID_PROVIDER, CURL_PATH, FF_PROXY,
+      FF_CONCURRENCY, FF_DELAY_MS, DIRECT_LINK_CACHE_TTL_MS and FITGIRL_BASE_URL are
+      read from process.env AT THAT MOMENT. If you set process.env.DEBRID_TOKEN later
+      in your script, defaultClient will NOT pick it up. Use createClient() after
+      setting env vars (or pass options explicitly).
+
+  Way 2 - Configured client via createClient(options) (RECOMMENDED for bots/servers):
+
+    const { createClient } = require('./index');
+    const client = createClient({
+      timeout: 30000,
+      retries: 2,
+      debridProvider: 'real-debrid',
+      debridToken: process.env.DEBRID_TOKEN || null
+    });
+    const detail = await client.getDetail('reanimal', { hoster: 'fuckingfast' });
+
+  Way 3 - Class constructor:
+    const { FitGirlClient } = require('./index');
+    const client = new FitGirlClient({ concurrency: 6 });
+    (createClient(options) simply does `return new FitGirlClient(options)`.)
+
+Also exported at top level:
+  createServer(options)   -> REST server controller (see 3.4)
+  version                 -> string, e.g. "2.0.0"
+  Plus many building-block classes/functions (see 7.7 - 7.9).
+
+
+6.2 ESM (import) usage notes
+---------------------------
+In a package with "type": "module" or a .mjs file:
+
+  // Cleanest way to import named exports from CommonJS on any Node version:
+  import { createRequire } from 'node:module';
+  const require = createRequire(import.meta.url);
+  const { createClient, createServer, parseTorrent } = require('fitgirl-scraper-pro');
+
+Node's built-in ESM-CJS named-export detection also works for simple named imports
+(`import { createClient } from '...'`) and default import (`import fitgirl from ...`
+gives the module.exports object), but `createRequire` is 100% deterministic.
+
+
+6.3 createClient(options) - complete options reference
+------------------------------------------------------
+All options are optional. Every option can also be left to sensible defaults.
+
+Networking & HTTP behavior:
+  option             default              description
+  -----------------  -------------------  ---------------------------------------------
+  baseUrl            env FITGIRL_BASE_URL  Upstream FitGirl base URL (default https://fitgirl-repacks.site).
+                     or https://fitgirl-repacks.site
+  apiBase            baseUrl + '/wp-json/wp/v2'   Override WP REST API base URL.
+  timeout            25000                HTTP request timeout in ms.
+  retries            3                    Retries on transient network/5xx errors.
+  maxPerHost         6                    Max concurrent HTTP connections per host.
+  minIntervalMs      0                    Optional minimum spacing between requests per fetcher.
+  headers            {}                   Extra default HTTP headers for fetcher requests.
+
+Caching:
+  cacheTtlMs         300000 (5 min)       TTL for post detail objects (and fetcher default TTL).
+  listCacheTtlMs     60000 (1 min)        TTL for listing/search/category/popular responses.
+  pasteCacheTtlMs    900000 (15 min)      TTL for decrypted PrivateBin pastes.
+  cache              TTLCache instance    Custom cache object (must implement get/set/clear)
+                                          shared by fetcher (and pastes).
+  fetcher            Fetcher instance     Bring-your-own HTTP Fetcher (advanced/testing).
+
+Batching, pastes & logging:
+  concurrency        4                    Default concurrency for batchGetDetails and search enrichment.
+  decryptPastes      false                Default value of decryptPastes in getDetail when not specified.
+  logger             null                 Optional { warn(msg), info(msg) } object for non-fatal warnings
+                                          (e.g., page fallback failed, individual paste decrypt failed).
+
+Direct link resolution & transport:
+  curlPath           env CURL_PATH or     Path to curl binary (defaults to System32 curl.exe if present).
+                     System32 curl.exe
+  resolveTimeout     25000                Timeout (ms) passed to LinkResolver (stored as options.timeout
+                                          inside resolver calls unless overridden per call).
+  ffConcurrency      env FF_CONCURRENCY   Max concurrent FuckingFast /go requests (default 2).
+                     or 2
+  ffDelayMs          env FF_DELAY_MS      Min ms between FuckingFast /go requests (default 300).
+                     or 300
+  directLinkCacheTtlMs  env DIRECT_LINK_CACHE_TTL_MS or 600000   Direct link cache TTL (ms).
+  proxy              env FF_PROXY         Proxy URL (http://... or socks5://...) passed to curl --proxy.
+
+Debrid (premium/captcha hosters):
+  debridToken        env DEBRID_TOKEN     Real-Debrid or AllDebrid API token.
+  debridProvider     env DEBRID_PROVIDER  'real-debrid' (default) or 'alldebrid'.
+
+Custom hooks & dependency injection (advanced):
+  resolverHooks      null                 Object of custom resolver functions (alias: hooks).
+                                          See 7.5 for full hook signature and examples.
+  privatebin         PrivateBinService    Bring-your-own PrivateBinService instance.
+  resolver           LinkResolver         Bring-your-own LinkResolver instance.
+
+Recommended production/bot client setup:
+  const client = require('./index').createClient({
+    timeout: 30000,
+    retries: 3,
+    maxPerHost: 6,
+    concurrency: 4,
+    ffConcurrency: 2,
+    ffDelayMs: 400,              // slightly gentler to fuckingfast.co
+    decryptPastes: false,        // turn on per-call only when needed
+    debridProvider: process.env.DEBRID_PROVIDER || 'real-debrid',
+    debridToken: process.env.DEBRID_TOKEN || null,
+    logger: {
+      warn: (msg) => console.warn('[fitgirl:warn]', msg),
+      info: (msg) => console.log('[fitgirl]', msg)
+    }
+  });
+
+
+6.4 Method: client.getLatest(optionsOrPage, perPageArg)
+-------------------------------------------------------
+Fetches newest posts from FitGirl via the WordPress REST API (/wp-json/wp/v2/posts).
+
+Arguments:
+  - Pass an options object, OR a page number (or numeric string) plus optional perPage:
+      client.getLatest()
+      client.getLatest(2, 10)               // page 2, 10 per page
+      client.getLatest('2', 10)             // also works
+      client.getLatest({ page: 1, perPage: 20, onlyGames: true })
+
+Options:
+  page            integer >= 1 (default 1)
+  perPage         integer 1..100 (default 10; alias per_page)
+  category        optional WP category ID (or comma-separated IDs) filter
+  onlyGames       boolean, default false. When true, filters results to isGame items
+                  (unless includeNonGames is explicitly true).
+  includeNonGames boolean. If true, bypasses game filtering completely.
+  fresh / noCache boolean, default false.
+
+Returns:
+  {
+    type: 'latest',
+    page: 1,
+    perPage: 10,
+    total: 1234,          // total posts on WP (unfiltered by onlyGames)
+    totalPages: 124,      // total WP pages for the given perPage
+    results: [ PostSummary, ... ]   // may contain fewer than perPage if onlyGames filtered some
+  }
+
+Example:
+  const { results } = await client.getLatest({ perPage: 10, onlyGames: true });
+  for (const g of results) console.log(g.title, g.slug, g.repack_size);
+
+
+6.5 Method: client.search(query, options)
+-----------------------------------------
+Ranked title search with optional enriched top N results.
+
+Arguments:
+  query    non-empty string (required). Empty or whitespace-only query throws
+           FitGirlError with code 'INVALID_QUERY' and status 400.
+
+Options:
+  top / topCount      integer, default 5. Number of items in `top`. top: 0 -> top: [].
+  withDownloads       boolean, default true. When false, `top` contains plain
+                      PostSummary objects (no detail fetching, no download links).
+  page                integer >= 1 (default 1) - applies to `results` list.
+  perPage / per_page  integer 1..100 (default 10) - page size for `results`.
+  titleOnly           boolean, default true. Searches post titles (`search_columns=
+                      post_title`). Set titleOnly: false (or searchIn: 'all') to also
+                      search body content in the main WP search request.
+  category / categoryId  optional WP category ID filter for the search.
+  includeNonGames     boolean, default false. Allow non-game notices in `top` pool.
+  expandTop           boolean, default true. When true and title search finds fewer
+                      than `top` relevant games, automatically tries:
+                        Tier 2: full-content search for exact query, then
+                        Tier 3: title search for the longest meaningful keyword
+                                (word >= 4 chars, different from full query).
+                      Set expandTop: false to disable Tiers 2 and 3.
+  requireLinks        true (default) | 'strict' | false.
+                        true     : prefer results that have download links (matching
+                                   hoster if given); pad with link-less candidates
+                                   up to `top` only if not enough link-bearing ones.
+                        'strict' : never pad with link-less results.
+                        false    : pure ranking order, no link-presence check
+                                   (note: still enriches top via getDetail unless
+                                   withDownloads is false).
+  hoster              hoster filter string passed into each enriched getDetail call.
+  decryptPastes       boolean passed to getDetail for each `top` item.
+  torrent / includeTorrent  boolean passed to getDetail (`torrent`).
+  resolve             passed to getDetail (`resolve`).
+  resolveOptional     passed to getDetail.
+  maxResolve          passed to getDetail.
+  concurrency         integer, default client default (4). Parallel `top` detail fetches.
+  fresh               boolean, default false.
+
+Error resilience inside `top`:
+  If getDetail fails for an individual candidate, that item is returned as its
+  PostSummary plus `downloadsError: "<message>"` instead of rejecting the whole search.
+
+Returns:
+  {
+    type: 'search',
+    query: 'cyberpunk',       // trimmed query string
+    page: 1,
+    perPage: 10,
+    total: 6,                 // total WP matches for the search query
+    totalPages: 1,
+    results: [ PostSummary, ... ],   // raw WP matches (not filtered by isGame, not enriched)
+    top: [ Detail_or_PostSummary, ... ]  // ranked, filtered, enriched game details
+  }
+
+Examples:
+  // Default bot search: top 5 games with FuckingFast links
+  const res = await client.search('cyberpunk', { hoster: 'fuckingfast' });
+  for (const g of res.top) {
+    const ff = g.downloads?.fuckingfast?.filter((l) => !l.optional) || [];
+    console.log(g.title, '->', ff.length, 'main FuckingFast parts');
+  }
+
+  // Fast autocomplete-style search with NO detail enrichment
+  const fast = await client.search('elden ring', { top: 0, perPage: 10 });
+  console.log(fast.results.map((r) => r.title));
+
+  // Resolve FuckingFast links directly inside top results
+  const resolved = await client.search('reanimal', {
+    top: 1,
+    hoster: 'fuckingfast',
+    resolve: true
+  });
+  const firstUrls = resolved.top[0]?.downloads?.fuckingfast
+    ?.filter((l) => l.directUrl)
+    .map((l) => l.directUrl);
+
+
+6.6 Method: client.findGame(query, options) and client.searchTopGames(query, options)
+-------------------------------------------------------------------------------------
+Convenience wrappers around search() that return ONLY the `top` array.
+
+  - findGame(query, options): returns Promise<Array>.
+      limit (or top) option controls how many items (default 5, min 1). Internally
+      calls search(query, { ...options, page: 1, perPage: max(limit, options.perPage||limit),
+      top: limit }).
+  - searchTopGames(query, options): exact alias for findGame (just calls findGame).
+
+Example:
+  const games = await client.findGame('hollow knight', { limit: 3, hoster: 'fuckingfast' });
+  // games[0] is a full Detail object (with .slug, .title, .downloads, etc.)
+
+
+6.7 Method: client.getDetail(input, options)
+--------------------------------------------
+Fetches full details and download links for a single post/page.
+
+input (string or number):
+  - Slug:              'cyberpunk-2077', 'reanimal', 'pop-repacks'
+  - Full post URL:     'https://fitgirl-repacks.site/cyberpunk-2077/'
+  - Numeric post ID:   1697 or '1697'
+  - Empty input throws FitGirlError (code 'INVALID_INPUT', status 400).
+  - Not found throws NotFoundError (code 'NOT_FOUND', status 404).
+
+Options:
+  hoster              filter buckets (string like 'fuckingfast' or 'fuckingfast,magnet',
+                      or array of strings in library mode). See section 2.6.
+  decryptPastes       boolean, default = client default (false). Decrypts all
+                      filehoster PrivateBin pastes and merges extra mirror links
+                      (source: 'paste') and any magnets into downloads.
+  torrent             boolean (aliases: includeTorrent, extractTorrent), default false.
+                      Decrypts `.torrent` PrivateBin pastes and fills downloads.torrentFiles.
+  linksOnly / flat    boolean, default false.
+                        With hoster -> returns string[] of page URLs (main + optional,
+                        deduplicated, in requested hoster order). Also supports
+                        'magnet' in hoster string (e.g. hoster: 'fuckingfast,magnet').
+                        Without hoster -> returns linksByHoster object map
+                        ({ fuckingfast: [...], datanodes: [...], ... }).
+                        NOTE: 'torrent' is NOT specially expanded in linksOnly mode;
+                        use getLinks(input, { hoster: 'torrent' }) or read
+                        detail.downloads.torrents for torrent-site links.
+  resolve             false (default) | true | string | array of strings.
+                        true       -> resolves FuckingFast main links (unless
+                                      resolveHoster is specified).
+                        string     -> 'fuckingfast', 'datanodes', 'fuckingfast,datanodes',
+                                      'all' or '*' (all hoster buckets).
+                        array      -> ['fuckingfast', 'filekeeper'] in library mode.
+                        Attaches directUrl, directFilename, directSizeBytes,
+                        directVerified on resolved LinkObjects (or directUrl: null,
+                        resolveError, resolveCode on failures) and adds
+                        downloads.resolutionResults array of resolver result objects.
+                        NOTE: linksByHoster values remain original page URLs.
+  resolveHoster       string (comma-separated hoster keys) used when resolve === true
+                      to override which hosters get resolved (default 'fuckingfast').
+  resolveOptional     boolean, default false. Include optional files in resolution.
+  maxResolve          integer, default 100. Max links resolved per call.
+  resolveConcurrency  integer, default 4. Parallel resolve calls inside getDetail.
+  verifyResolve       boolean, default true. Verify direct URLs with Range bytes=0-0.
+  fetchMetadata       boolean, default true. Fetch hoster page metadata on captcha fallback.
+  pasteConcurrency    integer, default 3. Parallel paste decryptions.
+  trackers            string[] custom extra trackers for parsed .torrent magnets.
+                      Torrent's own announce/announce-list trackers always come first.
+                      If omitted: DEFAULT_TRACKERS are appended; if an array is given:
+                      YOUR array replaces DEFAULT_TRACKERS (deduped after original).
+  fresh / noCache     boolean, default false. Bypass cached base detail, pastes and
+                      direct-link cache reads.
+  timeout             ms, HTTP timeout for the underlying requests.
+  cacheTtlMs          ms, custom cache TTL for this lookup.
+
+Return shape:
+  - Full Detail object (see 6.16) with top-level shortcuts:
+      detail.linksByHoster   (= detail.downloads.linksByHoster)
+      detail.magnetUrl       (= detail.downloads.magnetUrl)
+      detail.torrentFiles    (= detail.downloads.torrentFiles || [])
+    plus `detail.sourceType` = 'post' | 'page' | 'html-fallback'.
+  - Returned detail objects are deep clones (structuredClone). Mutating what you get
+    back never corrupts the client's internal cache.
+
+Lookup fallback chain (useful to understand why it finds so much):
+  1) WP post by ID (numeric input) or by slug.
+  2) WP page by slug (sets sourceType: 'page').
+  3) Direct HTML <article> scrape if input was a full URL on the FitGirl domain
+     (sets sourceType: 'html-fallback' and id: null).
+  4) Otherwise throws NotFoundError.
+
+Examples:
+  // Rich per-hoster link objects, no filtering
+  const d = await client.getDetail('cyberpunk-2077');
+  console.log(d.downloads.fuckingfast.length, d.magnetUrl);
+
+  // Filter to FuckingFast + magnet only
+  const d2 = await client.getDetail('reanimal', { hoster: 'fuckingfast,magnet' });
+  console.log(d2.downloads.fuckingfast.length); // main + optional FF link objects
+  console.log(d2.downloads.datanodes);          // [] (filtered out)
+  console.log(d2.downloads.magnets.length);     // >= 1 (kept because 'magnet' in hoster)
+
+  // Paste decryption + torrent metadata
+  const d3 = await client.getDetail('reanimal', {
+    hoster: 'fuckingfast',
+    decryptPastes: true,
+    torrent: true
+  });
+  console.log(d3.torrentFiles.map((t) => ({ infoHash: t.infoHash, size: t.size })));
+
+
+6.8 Method: client.getLinks(input, options)
+-------------------------------------------
+Best method for bots that just want an array of URL strings (or link objects).
+
+Default hoster is 'fuckingfast'.
+
+Options:
+  hoster           string (comma-separated for multiple hosters; arrays are not
+                   split by getLinks). Supported values:
+    'fuckingfast' (default), 'datanodes', 'filekeeper', or any hoster key
+    comma-separated hoster keys, e.g. 'fuckingfast,datanodes,filekeeper'
+      -> concatenates items from byHoster for each listed key. Each byHoster bucket
+         is internally deduplicated; URLs are unique within a bucket.
+    'all' or '*'
+      -> items from downloads.all (all links collected in the Direct Mirrors
+         section, deduplicated by URL; excludes optional unless includeOptional or
+         includeAll is true).
+    'magnet' or 'magnets' (exact string only)
+      -> returns magnet URL strings (d.magnets). With options.format === 'object'
+         returns legacy d.magnet array of { label, url } objects (note: rich: true
+         alone does NOT switch magnet mode to objects - pass format: 'object').
+         includeOptional/includeAll, resolve, preferDirect, resolvedOnly do NOT
+         apply to magnets (early return).
+    'torrent' or 'torrents' (exact string only)
+      -> returns URL strings from legacy d.torrents - which is BOTH external torrent
+         site pages (1337x, RuTracker, ...) AND .torrent PrivateBin paste URLs!
+         With options.format === 'object' returns d.torrents [{ label, url }].
+         For ONLY external torrent site pages, use getDetail() and read
+         detail.downloads.torrentSites.map(t => t.url).
+         For ONLY .torrent paste URLs, read detail.downloads.torrentPastes.map(p => p.url).
+         For actual .torrent file bytes use getTorrent()/getTorrentFileBuffer().
+    IMPORTANT: 'magnet' and 'torrent' are checked as exact strings BEFORE splitting
+    on commas. Mixing them with filehosters in one string like 'fuckingfast,magnet'
+    does NOT add magnets in getLinks() (after getDetail filters out magnets, it looks
+    for byHoster['magnet'] which doesn't exist). If you need FuckingFast AND magnets
+    in one call, use:
+      const d = await getDetail(input, { hoster: 'fuckingfast,magnet' });
+      // d.downloads.fuckingfast (LinkObject[]) and d.downloads.magnets (string[])
+    or make two getLinks calls.
+
+  includeOptional  boolean, default false. Include optional/selective/OST files.
+  includeAll       boolean, default false. Same effect as disabling the optional
+                   filter (if includeOptional or includeAll is true, optional items
+                   are kept).
+  format           'url' (default) | 'object' (alias option: rich: true).
+                   When 'object' or rich: true -> returns LinkObject[] (rich objects).
+  resolve          false | true | hoster string. Passed to getDetail.
+                   With resolve: true (or 'fuckingfast') FuckingFast links are
+                   resolved to CDN URLs.
+  preferDirect     boolean, default true. When returning URL strings and a link has
+                   directUrl, return directUrl instead of url. NOTE: directUrl is
+                   ONLY attached when `resolve` is enabled - preferDirect alone
+                   still returns page URLs unless you also pass resolve: true.
+  resolvedOnly     boolean, default false. Only return items that resolved to a
+                   directUrl (others dropped). Use with resolve: true to get a clean
+                   list of only verified direct CDN links!
+  (All other getDetail options like decryptPastes, torrent, fresh, maxResolve,
+   resolveOptional, concurrency are also forwarded to getDetail.)
+
+Examples:
+  // 1. Main FuckingFast page URLs only (e.g. 6 strings for REANIMAL, soundtrack excluded)
+  const urls = await client.getLinks('reanimal', { hoster: 'fuckingfast' });
+
+  // 2. Include selective/OST parts
+  const allParts = await client.getLinks('reanimal', {
+    hoster: 'fuckingfast',
+    includeOptional: true
+  });
+
+  // 3. Verified direct CDN URLs ONLY (skips any that failed to resolve)
+  const directOnly = await client.getLinks('reanimal', {
+    hoster: 'fuckingfast',
+    resolve: true,
+    resolvedOnly: true
+  });
+
+  // 4. Rich objects for datanodes
+  const dnObjs = await client.getLinks('cyberpunk-2077', {
+    hoster: 'datanodes',
+    format: 'object'
+  });
+  // dnObjs[i] = { url, label, filename, hoster, optional, partNumber, ... }
+
+  // 5. Magnets and torrent URLs (note: 'torrent' includes paste URLs in legacy bucket)
+  const magnets = await client.getLinks('cyberpunk-2077', { hoster: 'magnet' });
+  const torUrls = await client.getLinks('cyberpunk-2077', { hoster: 'torrent' });
+  // Pure external torrent sites only:
+  const dTor = await client.getDetail('cyberpunk-2077');
+  const torSitesOnly = (dTor.downloads.torrentSites || []).map((t) => t.url);
+
+
+6.9 Method: client.getPopular(options)
+-------------------------------------
+Options:
+  period      'all' (default) | 'month' | 'week' | 'day'
+              aliases: monthly, weekly, daily, today (also monthlyPopular etc. in client)
+  limit       positive integer (alias perPage). Slices `results` only.
+  fresh       boolean, default false.
+  cacheTtlMs  custom cache TTL for popular page (default listCacheTtlMs).
+  timeout     ms (default 25000).
+
+Returns:
+  {
+    type: 'popular',
+    period: 'week',         // normalized period string
+    total: 30,              // results.length (reflects limit)
+    totalAvailable: 30,     // deduplicated count across all groups
+    groups: [ { key, title, count }, ... ],
+    month: [ PopularItem, ... ],
+    week:  [ PopularItem, ... ],
+    day:   [ PopularItem, ... ],
+    results: [ PopularItem, ... ]   // filtered by period & limit
+  }
+
+Note: PopularItem here is scraped from HTML widgets and has
+{ rank, title, slug, url, cover, coverThumb, group, period } - these are lighter
+objects than PostSummary (no repack_size/genres unless you call getDetail(slug)).
+If you want details/links for popular games, pass their slugs to batchGetDetails().
+
+Example:
+  const pop = await client.getPopular({ period: 'week', limit: 10 });
+  const details = await client.batchGetDetails(pop.results.map((g) => g.slug), {
+    hoster: 'fuckingfast', linksOnly: true, concurrency: 4
+  });
+
+
+6.10 Method: client.getCategories(options) and client.getByCategory(cat, optionsOrPage, perPageArg)
+--------------------------------------------------------------------------------------------------
+getCategories(options):
+  Options: fresh (boolean), timeout, cacheTtlMs (default 30 min for categories).
+  Returns:
+    { type: 'categories', total, categories: [{ id, name, slug, count, url }] }
+
+getByCategory(catSlugOrId, optionsOrPage = {}, perPageArg):
+  - First arg: category slug ('lossless-repack') or numeric ID (5 or '5').
+  - Second arg: options object { page, perPage/per_page, fresh, timeout, cacheTtlMs }
+    OR page number/string (like getLatest). Third arg perPage number for numeric shorthand.
+  - Unknown category slug throws NotFoundError (code 'NOT_FOUND', status 404).
+  - Numeric category IDs are accepted directly without throwing; if the ID is not
+    found in the first 100 categories, category.name and category.slug fall back to
+    String(id).
+  Returns:
+    { type: 'category', category: { id, name, slug }, page, perPage, total, totalPages,
+      results: [ PostSummary, ... ] }   (note: results here are NOT pre-filtered by isGame)
+
+Example:
+  const page1 = await client.getByCategory('lossless-repack', { page: 1, perPage: 10 });
+  const same  = await client.getByCategory('lossless-repack', 1, 10);
+  const byId  = await client.getByCategory(5, 2, 10);
+
+
+6.11 Method: client.decryptPaste(pasteUrl, options)
+---------------------------------------------------
+Fetches and decrypts a PrivateBin paste (AES-256-GCM + PBKDF2-SHA256 + zlib/deflate/gzip),
+extracts links from markdown/plain text, classifies them by hoster, and parses any
+.torrent attachment.
+
+Input `pasteUrl`:
+  - Full URL with key fragment: 'https://paste.fitgirl-repacks.site/?<id>#<base58key>'
+  - Also accepts '<id>#<key>' (defaults host to paste.fitgirl-repacks.site), or
+    'https://paste.fitgirl-repacks.site/?pasteid=<id>#<key>'.
+
+Options:
+  fresh                      boolean, default false. Bypass paste cache read.
+  parseAttachment            boolean, default true. Set false to skip parsing
+                             .torrent attachment metadata into `torrent`.
+  trackers                   string[] custom extra trackers for parsed torrent magnet.
+                             Torrent's own announce trackers always come first; if
+                             omitted DEFAULT_TRACKERS are appended, if provided your
+                             array replaces DEFAULT_TRACKERS (deduped after original).
+  hosterHint                 string, default ''. Hint for hoster classification.
+  includeAttachmentBase64    boolean, default false. Adds `attachmentBase64` string.
+  linksOnly                  boolean, default false. Returns just an array of URL
+                             strings (r.links.map(l => l.url)), not the full object.
+
+Returns (when linksOnly is false):
+  {
+    ok: true,
+    id: '<pasteId>',                // NOTE: field name is `id`, not `pasteId`
+    url: 'https://paste.fitgirl-repacks.site/?<id>#<key>',  // normalized URL
+    format: 'markdown',
+    text: '<full decrypted text>',
+    linkCount: 10,
+    links: [ { url, label, section }, ... ],
+    hasAttachment: true|false,
+    attachmentName: '....torrent' | null,
+    attachmentMime: 'application/x-bittorrent' | null,
+    attachmentSize: 12345,
+    // `torrent` is ONLY present when a .torrent attachment was parsed successfully
+    // (omitted / undefined otherwise):
+    torrent: { name, infoHash, magnet, totalSize, totalSizeFormatted, fileCount,
+               isMultiFile, files, pieceLength, piecesCount, private, announce,
+               trackers, creationDate, comment, createdBy } | undefined,
+    // `torrentError` (string) is present instead if .torrent bencode parsing failed
+    byHoster: { fuckingfast: [LinkObject...], datanodes: [...], ... },
+    linksByHoster: { fuckingfast: ['https://...'], ... },
+    magnets: [ 'magnet:?xt=...' ],
+    magnetUrl: 'magnet:?xt=...' | null,
+    magnetInfoHash: 'hex...' | null,
+    attachmentBase64: '...'   // ONLY when includeAttachmentBase64: true and hasAttachment
+  }
+
+IMPORTANT - raw attachment Buffer in Node:
+  The lower-level client.privatebin.decryptPaste() attaches a non-enumerable
+  `attachmentBuffer` (Buffer) property. Because client.decryptPaste() builds a new
+  object via `{ ...res }` spread, that non-enumerable property is NOT copied over.
+  Therefore:
+    - Want raw bytes as JSON-safe string? Pass includeAttachmentBase64: true and use
+      Buffer.from(result.attachmentBase64, 'base64').
+    - Want a game/post's .torrent bytes? Use client.getTorrent() or client.getTorrentFileBuffer().
+    - Want raw attachment Buffer from any paste directly in Node? Use:
+        const raw = await client.privatebin.decryptPaste(pasteUrl);
+        // raw.attachmentBuffer is a Buffer (or null)
+
+Errors:
+  - Cannot extract paste ID -> throws Error('Could not extract paste ID from URL: ...').
+  - Paste 404 / expired / server error status 1 -> throws Error with code 'PASTE_NOT_FOUND'
+    and status 404.
+  - Wrong/missing key fragment -> crypto decipher.final() throws (authentication tag
+    mismatch) -> rejects the promise with a crypto error.
+
+Example:
+  const r = await client.decryptPaste('https://paste.fitgirl-repacks.site/?...#...');
+  console.log(r.text);
+  console.log(r.linksByHoster.fuckingfast);
+
+
+6.12 Method: client.getTorrent(input, options) and client.getTorrentFileBuffer(input, options)
+-----------------------------------------------------------------------------------------------
+Downloads and decrypts the real `.torrent` file for a repack and parses its metadata.
+
+input:
+  - Game slug ('reanimal'), full post URL, or numeric post ID -> finds torrentPastes
+    on that post and picks one.
+  - Direct PrivateBin paste URL starting with 'https://paste.' or 'http://paste.'
+    (e.g. 'https://paste.fitgirl-repacks.site/?...#...') -> used directly as the
+    torrent paste without fetching a game post.
+  - Empty input throws FitGirlError (code 'INVALID_INPUT', status 400).
+  - No .torrent pastes on post -> throws NotFoundError (404, code 'NOT_FOUND').
+  - Paste has no attachment -> throws NotFoundError (404, code 'NOT_FOUND').
+
+options:
+  index            integer >= 0 (default 0). Which torrent paste to pick when a post
+                   has multiple. Out-of-range index falls back to pastes[0].
+  infoHash         string (40-char hex, case-insensitive). Searches all torrent pastes
+                   of the post for one whose torrent infoHash matches. Falls back to
+                   default selection if none matches. Ignored if options.pasteUrl set.
+  pasteUrl         string. Explicit PrivateBin paste URL override (used when `input`
+                   is a game post). You can also pass the paste URL as `input` directly.
+  fresh            boolean, default false. Bypass cache.
+  trackers         string[] custom extra tracker URLs merged into the magnet (torrent's
+                   own announce/announce-list trackers always come first and are deduped).
+                   If omitted: DEFAULT_TRACKERS are appended. If an array is passed:
+                   YOUR array replaces DEFAULT_TRACKERS (torrent's own + yours).
+  includeFileList  boolean, default true. When false, `out.info` is `undefined`
+                   (omitted in JSON) while infoHash, magnet, sizeBytes, fileCount etc.
+                   are still returned.
+
+getTorrent() returns:
+  {
+    ok: true,
+    pasteUrl: 'https://paste.fitgirl-repacks.site/?...#...',
+    postUrl: 'https://fitgirl-repacks.site/reanimal/' | null,  // null when input was a paste URL
+    postTitle: 'REANIMAL ...' | null,
+    filename: 'REANIMAL ....torrent',
+    infoHash: '40-char lowercase hex sha1',
+    magnet: 'magnet:?xt=urn:btih:...&dn=...&tr=...',
+    sizeBytes: 15728640000,       // total size of payload files inside torrent (NOT .torrent file size)
+    size: '14.6 GB',
+    fileCount: 9,
+    info: { ...parseTorrent() result... },   // undefined if includeFileList: false
+    bufferSize: 25314,            // byte size of the .torrent file itself
+  }
+  PLUS non-enumerable property:
+    out.buffer   -> Node Buffer of exact .torrent bytes.
+  Because `buffer` is non-enumerable, JSON.stringify(tor) is SAFE and compact (it won't
+  dump megabytes of byte arrays into JSON). Access tor.buffer directly when saving/sending.
+
+getTorrentFileBuffer(input, options):
+  Convenience wrapper returning just:
+    { buffer: Buffer, filename: string, infoHash: string }
+
+Examples:
+  // Save to disk
+  const fs = require('node:fs');
+  const tor = await client.getTorrent('cyberpunk-2077');
+  fs.writeFileSync(tor.filename, tor.buffer);
+  console.log(tor.infoHash, tor.size, tor.fileCount);
+
+  // Just get Buffer + filename
+  const { buffer, filename, infoHash } = await client.getTorrentFileBuffer('reanimal');
+
+  // Pick by specific infoHash when a repack has multiple torrent versions
+  const tor2 = await client.getTorrent('cyberpunk-2077', {
+    infoHash: '847ade80641d57b5cd77da6640b90f14408aa7d8'
+  });
+
+
+6.13 Method: client.resolveLink(url, options) and client.resolveLinks(input, options)
+-------------------------------------------------------------------------------------
+Resolves URLs to direct download links.
+
+  client.resolveLink(url, options)
+    -> Promise<ResolveResult> (single object)
+
+  client.resolveLinks(input, options)
+    -> If `input` is an Array: returns Promise<Array<ResolveResult>> via resolver.resolveMany()
+       (order matches input; NEVER rejects for individual bad URLs - failures become
+       result objects with resolved: false, code, error).
+    -> If `input` is a single string (non-array): returns Promise<ResolveResult> via
+       resolver.resolve() (same as resolveLink).
+
+options (passed straight to LinkResolver):
+  verify         boolean, default true. For FuckingFast: sends Range bytes=0-0 to
+                 verify direct CDN link works and get exact filename + sizeBytes.
+                 For an already-direct dl.fuckingfast.co URL: verifies it is not 404.
+  fresh / noCache  boolean, default false. Ignore cached direct link result.
+  timeout        number (ms), default 25000. Timeout for resolve HTTP requests.
+  useDebrid      boolean, default true. Set false to prevent using debrid token even
+                 if one is configured on the client.
+  fetchMetadata  boolean, default true. For DataNodes/FileKeeper captcha fallback,
+                 fetch their HTML pages to extract filename & size. Pass false to
+                 skip those HTTP requests (much faster, filename from URL path only).
+  concurrency    number, default 4. Only used by resolveLinks(array, ...).
+
+KEY ERGONOMIC FACT - resolve() does NOT throw for hoster failures:
+  Unlike getDetail (which throws on 404), resolveLink / resolveLinks return a result
+  OBJECT with `resolved: false` for expected failures (Cloudflare challenge, captcha,
+  404 file gone, invalid URL, expired direct link). Always check `result.resolved`.
+
+See 4.11 for full success/failure result JSON shapes and section 7.1/7.2 for all codes.
+
+Example:
+  const one = await client.resolveLink('https://fuckingfast.co/l5v9w784brzo');
+  if (one.resolved) {
+    console.log('DIRECT:', one.directUrl, one.filename, one.size);
+  } else {
+    console.log('FAILED:', one.code, one.error || one.message);
+  }
+
+  const many = await client.resolveLinks(pageUrls, { concurrency: 2, verify: true });
+  const directUrls = many.filter((r) => r.resolved).map((r) => r.directUrl);
+
+
+6.14 Method: client.batchGetDetails(inputs, options)
+----------------------------------------------------
+Fetches details for many games concurrently with per-item fault isolation.
+
+inputs: any iterable (Array, Set) of slugs / URLs / IDs. Converted via Array.from.
+options:
+  concurrency   integer 1..20 (default client defaultConcurrency = 4).
+  Plus ANY getDetail options: hoster, linksOnly, decryptPastes, torrent, resolve, etc.
+    NOTE: those options are passed identically to every item's getDetail call (so
+    if you pass linksOnly: true, each item.data is a string[] or map instead of Detail).
+
+Returns: Promise<Array> in the SAME ORDER as `inputs`:
+  Success: { ok: true,  input: <original item>, data: <getDetail result>, elapsedMs: 123 }
+  Failure: { ok: false, input: <original item>, error: '<msg>', code: 'NOT_FOUND',
+             status: 404, elapsedMs: 45 }
+
+Example:
+  const batch = await client.batchGetDetails(
+    ['cyberpunk-2077', 'reanimal', 'definitely-not-a-game-404'],
+    { hoster: 'fuckingfast', linksOnly: true, concurrency: 4 }
+  );
+  for (const item of batch) {
+    if (item.ok) console.log(item.input, item.data.length, 'links');
+    else console.log(item.input, 'FAILED:', item.code, item.status);
+  }
+
+
+6.15 Method: client.clearCache()
+-------------------------------
+Clears both internal caches in place:
+  - client.fetcher.cache  -> cached WP API responses, HTML, base detail objects,
+                             decrypted PrivateBin pastes (stored on fetcher cache),
+                             popular listings, categories.
+  - client.resolver.cache -> cached resolved FuckingFast direct links and cached
+                             DataNodes/FileKeeper page metadata.
+Also note: calling client.clearCache() (via module-level fitgirl.clearCache()) clears
+the shared defaultClient's caches. Returns undefined (not async).
+
+
+6.16 Data shapes reference
+--------------------------
+
+A) PostSummary (returned in results of getLatest, getByCategory, search().results,
+   and unenriched search().top items):
+
+  {
+    id: 12345,                       // WP post ID (number)
+    slug: 'cyberpunk-2077',          // string
+    type: 'post',                    // WP post type ('post' or 'page')
+    title: 'Cyberpunk 2077 ...',     // HTML tags stripped, entities decoded
+    url: 'https://fitgirl-repacks.site/cyberpunk-2077/',
+    date: '2020-12-09T...',          // ISO 8601 string from WP
+    modified: '2025-...',            // ISO 8601 string (modified or date)
+    categories: [5, 19],             // array of numeric WP category IDs
+    categoryNames: ['Lossless Repack', ...] | null,
+    isGame: true,                    // false for pages, Updates Digest cat 46,
+                                     // Russian Movies cat 41, 'Inquery' titles,
+                                     // 'Updates Digest', 'Upcoming Repacks',
+                                     // '... Repack Updated', 'Update(s) for ...'
+    cover: 'https://...' | null,     // cleaned cover image URL
+    genres: ['Action', 'RPG'],       // array of genre strings
+    genres_tags: 'Action, RPG',      // raw string from "Genres/Tags:" line (or null)
+    companies: 'CD PROJEKT RED',     // raw string from "Company/Companies:" line (or null)
+    companiesList: ['CD PROJEKT RED'],
+    languages: 'English, ...',       // raw string from "Languages:" line (or null)
+    languagesList: ['English', ...], // split on / or ,
+    original_size: '150 GB' | null,
+    repack_size: '61.8 GB' | null,
+    originalSizeBytes: 161061273600 | null,
+    repackSizeBytes: 66374578176 | null,    // max size parsed from repack_size
+    repackMinSizeBytes: 66374578176 | null, // min size if range like "55.2 - 61.8 GB"
+    excerpt: '...'                   // stripped excerpt, trimmed of [...], max 240 chars
+  }
+
+B) Detail (returned by getDetail(), and in search().top / findGame() by default):
+
+  Everything is cloned from the formatted post plus enrichment/shortcuts:
+
+  {
+    // Core summary identity fields:
+    id, slug, type, title, url, date, modified, categories, categoryNames, isGame,
+
+    // Detail-specific fields:
+    sourceType: 'post' | 'page' | 'html-fallback',
+    repackNumber: 1697 | null,          // parsed from "#1697 Updated" h3 header
+    isUpdated: true | false,            // badge 'Updated' or 'updated' in title
+    subtitle: 'v2.5 + All DLCs...' | null,
+    version: 'v2.5' | null,             // version string like v2.5 (or null)
+
+    metadata: {
+      genres_tags: 'Action, RPG' | null,
+      genres: ['Action', 'RPG'],
+      companies: '...' | null,
+      companiesList: ['...'],
+      languages: '...' | null,
+      languagesList: ['...'],
+      original_size: '150 GB' | null,
+      repack_size: '61.8 GB' | null,
+      originalSizeBytes: 161061273600 | null,
+      repackSizeBytes: 66374578176 | null,     // max size of repack range
+      repackMinSizeBytes: 66374578176 | null,  // min size of repack range
+      repackMaxSizeBytes: 66374578176 | null,
+      isSelectiveDownload: true | false
+    },
+
+    cover: 'https://...' | null,
+    images: ['https://...'],             // non-screenshot article images (cover first)
+    screenshots: ['https://...full-size...'],
+    screenshotThumbnails: ['https://...'],
+    trailerUrl: 'https://...webm' | null, // Steam microtrailer if embedded in screenshots
+    repackFeatures: [ 'Based on ...', ... ], // strings from Repack Features bullet list
+    discussionUrl: 'https://cs.rin.ru/...' | null,
+
+    downloads: { ...see C below... },
+
+    // Top-level shortcuts (always present on Detail returned by getDetail):
+    linksByHoster: { [hosterKey]: string[] },   // original page URLs grouped by hoster
+    magnetUrl: 'magnet:?xt=...' | null,
+    torrentFiles: [ ... ]                       // same as downloads.torrentFiles || []
+  }
+
+  Note: When sourceType === 'html-fallback' (rare last-resort HTML scrape), shape is
+  slightly leaner: { id: null, slug, type: 'html-fallback', sourceType: 'html-fallback',
+  title, url, date: null, modified: null, categories: [], isGame: true, cover, screenshots: [],
+  downloads } plus linksByHoster/magnetUrl/torrentFiles shortcuts.
+
+
+C) downloads object (detail.downloads):
+
+  Rich hoster views:
+    fuckingfast, datanodes, filekeeper : LinkObject[] (always arrays, even when filtered out -> [])
+    byHoster     : { [hosterKey]: LinkObject[] }  (10 core keys always present unless
+                   filtered by `hoster`; extra found hosters also present)
+    linksByHoster: { [hosterKey]: string[] }      // maps of ORIGINAL page URLs (l.url)
+    hosters      : array of summaries for hosters with >0 links, sorted with
+                   fuckingfast, datanodes, filekeeper first then by count desc:
+                   [{
+                     key: 'fuckingfast',
+                     name: 'FuckingFast',
+                     count: 63,            // total links including optional
+                     mainCount: 23,        // non-optional links
+                     optionalCount: 40,    // optional links
+                     pasteUrl: '...' | null, // filehoster paste URL for this hoster if any
+                     links: [LinkObject...], // reference to same array as byHoster[key]
+                     urls: ['https://...', ...]
+                   }]
+
+  Aggregate lists:
+    all          : LinkObject[] - all non-noise, non-paste mirror URLs collected in
+                   the Direct Mirrors section (deduplicated by URL, INCLUDES optional
+                   items; `counts.main` vs `counts.optional` splits them). Mostly
+                   kind:'filehoster' items; any container/other links directly in
+                   that section also appear here (and in `otherLinks`). Filter
+                   l.kind === 'filehoster' for pure file mirrors.
+    otherLinks   : items for container/mirror/other non-filehoster links (LinkObjects
+                   from HTML; { url, label, hoster } objects when merged from pastes).
+
+  Magnets:
+    magnetUrl     : string | null  (first magnet URL)
+    magnets       : string[]       (all normalized magnet URLs, deduped by infohash)
+    magnetInfoHash: string | null  (infohash of magnets[0])
+
+  Torrent-related:
+    torrentSites  : [{ key, name, label, url }]   // 1337x, rutracker, rutor, tapochek, torlock ONLY
+    torrentPastes : [{ label, url, pasteId }]     // PrivateBin pastes containing .torrent files
+    torrentFiles  : populated (array) ONLY after paste enrichment (torrent:true and/or
+                   decryptPastes:true) - items are { name, fileName, infoHash, magnet,
+                   sizeBytes, size, fileCount, files, trackers, sourcePasteUrl }.
+                   On a plain getDetail() without those options, `downloads.torrentFiles`
+                   is undefined; use top-level `detail.torrentFiles` (always an array).
+
+  Filehoster paste metadata & decryption status:
+    filehosterPastes : [{ label, labelRaw, hoster, hosterName, url, pasteId }]
+    pasteErrors      : [{ url, error }]           // created ([]) by paste enrichment
+                                                  // (mergePasteResults); empty or absent otherwise
+
+  Other sections & discussion:
+    updates       : [{ label, url, filename, hoster, hosterName }]  // game patches only
+    discussionUrl : string | null
+
+  Legacy simple buckets (kept for old consumers - items are { label, url }):
+    magnet   : [{ label, url }]   // magnets
+    torrents : [{ label, url }]   // BOTH external torrent site links AND .torrent paste
+                                  // URLs (use torrentSites / torrentPastes to separate!)
+    direct   : [{ label, url }]   // legacy mix of filehoster links + filehoster paste links
+    other    : [{ label, url }]   // misc non-filehoster/container links
+
+  Counts object (from extractDownloads):
+    counts: {
+      total: all.length,
+      main: all.filter(l => !l.optional).length,
+      optional: all.filter(l => l.optional).length,
+      magnet: magnets.length,
+      torrents: legacy torrents.length,         // torrent sites + torrent pastes!
+      fuckingfast: fuckingfast.length,
+      datanodes: datanodes.length,
+      filekeeper: filekeeper.length,
+      updates: updates.length,
+      pastes: filehosterPastes.length + torrentPastes.length
+    }
+    After hoster filtering (`hoster` option), counts also gains `torrentFiles` and
+    `direct`. After paste merging (mergePasteResults), counts also gains
+    `torrentFiles` and `pasteErrors`. `counts.total/main/optional` always refer to
+    `all` (so after `hoster: 'fuckingfast'` they reflect only fuckingfast items).
+
+  Resolution results (only when resolve was truthy in getDetail):
+    resolutionResults : [ ResolveResult, ... ]  // raw resolver outputs for chosen links
+
+  Sizes caveat for `repack_size` (parseRepackSize):
+    - Pair format like "2/2.1 GB" or "45.2 / 60 GB": minBytes/maxBytes = min/max of
+      the two numbers, so repackMinSizeBytes and repackSizeBytes can differ.
+    - Single size format like "10.4 GB" or "from 49.5 GB [Selective Download]":
+      only the first number is matched -> minBytes and maxBytes are BOTH that number.
+    - isSelectiveDownload is /selective|\bfrom\b/i.test(raw) (so true for "from ..."
+      or "... Selective ...", false for a bare "2/2.1 GB" pair).
+    - Sizes use binary multipliers (1 GB = 1024^3 bytes, 1 MB = 1024^2 bytes).
+    - Always use `repack_size` string for human display and repackSizeBytes for sorting
+      approximate download size.
+
+
+D) LinkObject (items inside downloads.fuckingfast, byHoster, all, hosters[].links):
+
+  From HTML (source: 'html'):
+    {
+      "url": "https://fuckingfast.co/l5v9w784brzo#REANIMAL_--_fitgirl-repacks.site_--_.part1.rar",
+      "label": "REANIMAL - fitgirl-repacks.site - part1.rar",  // link text (or raw label)
+      "filename": "REANIMAL_--_fitgirl-repacks.site_--_.part1.rar", // from URL hash/path or label
+      "hoster": "fuckingfast",
+      "hosterName": "FuckingFast",
+      "kind": "filehoster",       // 'filehoster' or 'container'
+      "partNumber": 1,            // integer or null
+      "optional": false,          // true for selective/optional/OST
+      "inSpoiler": true,          // whether found inside a spoiler block
+      "section": "main",
+      "source": "html",           // 'html' or 'paste'
+      "pasteUrl": null            // paste URL string if link came from a filehoster paste context
+    }
+
+  From decrypted PrivateBin paste (source: 'paste', merged via decryptPastes: true):
+    Same shape plus:
+      "source": "paste",
+      "pasteUrl": "https://paste.fitgirl-repacks.site/?..."  // paste it came from
+      ("inSpoiler" is true, "section" is "main" for merged paste links)
+
+  Extra fields added by resolution (when resolve was enabled on this link):
+    If resolved:
+      link.directUrl       = "https://dl.fuckingfast.co/dl/..."
+      link.directFilename  = "REANIMAL_--_fitgirl-repacks.site_--_.part1.rar"
+      link.directSizeBytes = 2147483648   // (or null)
+      link.directVerified  = true | false
+    If NOT resolved:
+      link.directUrl       = null
+      link.resolveError    = "CAPTCHA_REQUIRED" / message (string)
+      link.resolveCode     = "CAPTCHA_REQUIRED" | code | null
+      link.pageUrl         = "..." (only if resolver returned a pageUrl)
+
+  Using LinkObject for a bot:
+    - Main game parts only: links.filter(l => !l.optional)
+    - First part to offer a download: sorted main parts [0] (already sorted partNumber asc)
+    - Best available URL for download: l.directUrl || l.url
+
+--------------------------------------------------------------------------------
+SECTION 7: DIRECT LINKS, DEBRID, HOOKS, PRIVATEBIN & TORRENT INTERNALS
+--------------------------------------------------------------------------------
+
+7.1 How FuckingFast resolution works
+------------------------------------
+FuckingFast post links look like `https://fuckingfast.co/<id>#filename.part1.rar`.
+The `#...` fragment is just the filename hint - it is never sent to the server.
+The actual file download starts at `https://dl.fuckingfast.co/dl/...`.
+
+LinkResolver turns a page URL into a direct CDN URL like this:
+  1. Extract `<id>` from `/f/<id>` or the first path segment.
+  2. POST `https://fuckingfast.co/f/<id>/go` with HTMX headers (`HX-Request: true`,
+     `HX-Current-URL`, `Origin`, `Referer`). No request body is needed.
+  3. Transport: tries system `curl` first (method `'curl-htmx'`), because curl on
+     Windows (System32 curl.exe, Schannel TLS) passes Cloudflare far more reliably
+     than Node's TLS fingerprint. Falls back to Node HTTP (`'node-htmx'`) if curl is
+     missing or fails at process level. Set CURL_PATH to override the binary path.
+  4. Reads the `hx-redirect` response header -> that is `directUrl`.
+  5. If `verify` is true (default): sends GET with `Range: bytes=0-0` to `directUrl`
+     (max 3 redirects). Status 200/206 means `verified: true`; filename and total
+     size come from `Content-Disposition` and `Content-Range` when present.
+
+Pacing, caching and deduplication:
+  - Only `ffConcurrency` (env FF_CONCURRENCY, default 2) `/go` calls run at once,
+    spaced by at least `ffDelayMs` (env FF_DELAY_MS, default 300 ms).
+  - Batch `resolveMany` concurrency defaults to 4 (REST `/api/resolve` default 4).
+  - Successful resolutions are cached for `cacheTtlMs` (env DIRECT_LINK_CACHE_TTL_MS,
+    default 600000 ms = 10 min). Cache key includes `verify` flag. Cache hits return
+    `fromCache: true`. Failures are NOT cached. Concurrent identical requests share
+    one in-flight promise. `fresh: true` (or `noCache: true`) skips cache reads.
+
+Resolver result codes (field `code`, `resolved: false` unless noted):
+  INVALID_URL               Input was not an http(s) URL string.
+  INVALID_FUCKINGFAST_URL   Could not extract a file ID from the URL.
+  FILE_NOT_FOUND            HTTP 404 from /go - file removed. Fails fast (no retry).
+  CLOUDFLARE_CHALLENGE      Cloudflare blocked the request (403/503 challenge page).
+                            Extra field `hint`. Fails fast. Fix: ensure curl works,
+                            set CURL_PATH, or set FF_PROXY to a residential proxy.
+  FF_RESOLVE_FAILED         Other HTTP error / no hx-redirect. Extra `httpStatus`,
+                            `pageUrl`. Retries once (2 attempts total) for 5xx,
+                            fails fast on other 4xx.
+  LINK_EXPIRED_OR_DEAD      You passed a `dl.fuckingfast...` URL directly and the
+                            Range check returned 404. Re-resolve the page URL.
+                            (Note: in this specific case `directUrl` echoes `url`.)
+
+When verification runs after a successful `/go` redirect but Range check does not
+return 200/206, `resolved` stays true, `verified` is false, and `verifyStatus` (HTTP
+status) or `verifyError` (message) explains why.
+
+7.2 DataNodes and FileKeeper
+----------------------------
+DataNodes (`datanodes.to`) and FileKeeper (`filekeeper.net`) gate free downloads
+behind Cloudflare Turnstile captchas. They cannot be solved like FuckingFast `/go`.
+
+Behavior of `resolveLink` / `POST /api/resolve` on them:
+  - If a debrid token is configured AND `useDebrid` is true (default): tries debrid
+    unrestrict. Success -> `resolved: true, method: 'real-debrid' | 'alldebrid'`.
+    Debrid failure -> `resolved: false, code: 'DEBRID_UNRESTRICT_FAILED'`,
+    `reason: 'captcha_required'`, `debridError` message, plus best-effort metadata.
+  - Without debrid (or `useDebrid: false`): returns:
+      resolved: false, directUrl: null, code: 'CAPTCHA_REQUIRED',
+      reason: 'captcha_required', hasCaptcha: true|false,
+      pageUrl (open this in a browser/JDownloader), filename, sizeBytes, size, message
+    Filename and size are scraped from the page (and DataNodes step-2 form POST if
+    needed), cached for `cacheTtlMs` under `hoster-meta:<url>`. Pass
+    `fetchMetadata: false` to skip that page scrape and get faster/null metadata.
+
+7.3 Debrid services (Real-Debrid / AllDebrid)
+--------------------------------------------
+A debrid service (Real-Debrid or AllDebrid) is a paid multi-hoster account: you give
+it a hoster link, it gives back an unrestricted direct download link using its
+premium account, bypassing free-tier captchas on supported hosters.
+
+Setup:
+  DEBRID_PROVIDER=real-debrid        # or alldebrid (any value containing "alldebrid")
+  DEBRID_TOKEN=your_api_token_here
+  # or in library: createClient({ debridProvider: 'real-debrid', debridToken: '...' })
+
+- Real-Debrid: POST `https://api.real-debrid.com/rest/1.0/unrestrict/link` (form
+  field `link`, `Authorization: Bearer <token>`) -> `data.download`.
+- AllDebrid: GET `https://api.alldebrid.com/v4/link/unlock?agent=fitgirl-scraper-pro&apikey=...&link=...`
+  -> `data.links[0].download`.
+
+`DebridService`:
+  new DebridService({ provider, token, fetcher, timeout })   // timeout default 45000
+  debrid.isConfigured()   -> boolean (true if token set)
+  await debrid.unrestrict(url) -> { directUrl, filename, sizeBytes, hoster, method, raw? }
+  Throws (does NOT return `{ resolved: false }`):
+    - code 'DEBRID_NOT_CONFIGURED' if token missing.
+    - code 'DEBRID_FAILED' (with `err.status`) if provider API rejects/fails.
+  `LinkResolver` catches those throws on your behalf; calling `debrid.unrestrict()`
+  directly means YOU must wrap it in try/catch.
+
+Also: when `debrid.isConfigured()` is true, ANY other http(s) URL not recognized as
+FuckingFast/DataNodes/FileKeeper is sent to `debrid.unrestrict()` too (target
+`'debrid-other'`). If that fails, it falls through to the passthrough result below.
+
+Generic URLs that are not resolvable hosts return:
+  { originalUrl, hoster: target, resolved: false, directUrl: url, passthrough: true,
+    code: 'NOT_A_RESOLVABLE_HOST', message, fromCache: false }
+  Note `directUrl` equals the original `url` here - always check `resolved` (or
+  `passthrough`) before treating `directUrl` as a resolved CDN link!
+
+7.4 Custom resolver hooks (resolverHooks)
+-----------------------------------------
+Add custom resolvers for any hoster or override built-in logic.
+
+Library (FitGirlClient options):
+  const client = createClient({
+    resolverHooks: {
+      // Key lookup order: target key -> exact hostname -> '*'
+      // target key is 'fuckingfast', 'datanodes', 'filekeeper', 'debrid-other', 'other'
+      datanodes: async (url, ctx) => { ... },
+      'myhost.example.com': async (url, ctx) => { ... },
+      '*': async (url, ctx) => { ... }  // wildcard fallback (falsy return = fall through)
+    }
+  });
+You can also pass `hooks` instead of `resolverHooks` on `createClient` or directly to
+`new LinkResolver(...)`.
+To use hooks with the REST server programmatically (instead of `node server.js`), pass
+a pre-configured `client` (or `clientOptions`) to `createServer` and run your own entry
+script:
+  const { createServer } = require('./index');
+  const app = createServer({
+    port: 3000,
+    clientOptions: { resolverHooks: { ...yourHooks } } // or pass `client: myClient`
+  });
+  app.listen(3000, '0.0.0.0').then((addr) => console.log('API on', addr.port));
+
+Hook signature: `async (url, ctx) => result`
+  ctx = { fetcher, curl, debrid, resolve: (u, opts) => resolver.resolve(u, opts) }
+  (`resolve` is handy to delegate back to normal resolution for some links.)
+
+Return values from a hook:
+  - Return falsy (`undefined`, `null`, `false`) -> fall through to built-in resolver.
+  - Return a string URL -> treated as success:
+      { originalUrl, hoster: target, resolved: true, directUrl: out, filename (from
+        #hash or null), sizeBytes: null, size: null, method: 'custom-hook',
+        verified: false, resolvedAt, fromCache, cacheExpiresAt }
+  - Return an object -> normalized as:
+      { originalUrl, hoster: target,
+        resolved: Boolean(out.directUrl), directUrl: out.directUrl || null,
+        filename: out.filename || null, sizeBytes: out.sizeBytes || null,
+        size: out.sizeBytes ? formatBytes(out.sizeBytes) : (out.size || null),
+        method: out.method || 'custom-hook', verified: Boolean(out.verified),
+        ...(out.reason && { reason }), ...(out.code && { code }), ...(out.error && { error }) }
+  - Throw an error -> caught and returned as:
+      { originalUrl, hoster: target, resolved: false, directUrl: null,
+        code: 'HOOK_ERROR', error: 'Custom resolver hook failed: ' + err.message }
+
+Example - route DataNodes through your own API:
+  resolverHooks: {
+    datanodes: async (url, ctx) => {
+      const r = await fetch('https://my-unlocker.local/unlock?url=' + encodeURIComponent(url));
+      if (!r.ok) return { directUrl: null, code: 'MY_UNLOCK_FAILED', error: 'HTTP ' + r.status };
+      const j = await r.json();
+      return { directUrl: j.link, filename: j.name, sizeBytes: j.bytes, method: 'my-api' };
+    }
+  }
+
+7.5 PrivateBin decryption details and Buffer handling
+-----------------------------------------------------
+FitGirl hides many links (and `.torrent` files) inside PrivateBin pastes on
+`https://paste.fitgirl-repacks.site/?<pasteId>#<base58Key>`.
+Everything after `#` is the encryption key; browsers never send `#...` to servers,
+so the API URL fetched is `<origin>/?pasteid=<pasteId>` with header
+`X-Requested-With: JSONHttpRequest`.
+
+Crypto format supported (all via Node built-in `crypto` + `zlib`):
+  - adata[0] spec: [ivB64, saltB64, iterations, keyBits, tagBits, cipher, mode, compression]
+  - Key: base58-decode keyFragment -> PBKDF2-HMAC-SHA256(keyBytes, salt, iterations)
+  - AES-GCM (default) or AES-CBC, AAD = JSON.stringify(payload.adata)
+  - Decompress zlib / deflate / gzip when specified -> JSON `{ paste, attachment, attachment_name }`
+  - Tampered ciphertext/tag throws (GCM auth failure) - safe to catch and show as paste error.
+
+`parsePasteUrl(url, defaultHost = 'paste.fitgirl-repacks.site')` returns:
+  { pasteId, keyFragment (null if no #key), origin, apiUrl, normalizedUrl }
+  Accepts full paste URLs, `?pasteid=<id>#<key>`, `<id>#<key>` (uses defaultHost),
+  or bare paste IDs. Throws on empty input.
+
+`isPasteUrl(url)` -> true for known PASTE_HOSTS or hostnames containing `privatebin`.
+
+`decryptPrivateBinPayload(payloadJson, keyFragment)` returns:
+  { text, paste, attachmentName, attachmentMime, attachmentBuffer, attachmentSize, format }
+  (this low-level function DOES include `attachmentBuffer` Buffer in its return).
+
+`PrivateBinService` (used internally by client):
+  new PrivateBinService({ fetcher, cacheTtlMs = 600000 })
+  (FitGirlClient passes its own `pasteCacheTtlMs`, default 15 min.)
+  `await svc.decryptPaste(pasteUrl, { fresh = false, timeout = 20000, parseAttachment = true, defaultTrackers })`
+  - Fetches JSON API, throws `err.code = 'PASTE_NOT_FOUND'` (`err.status = 404`) on 404
+    or PrivateBin `status: 1`.
+  - Caches decrypted `rawResult` in `fetcher.cache` under `paste:<origin>:<pasteId>`.
+  - Returns:
+      { ok: true, id, url (normalizedUrl), format, text, linkCount, links, hasAttachment,
+        attachmentName, attachmentMime, attachmentSize,
+        torrent?, torrentError? }
+      - `links`: [{ url, label, section }] extracted from markdown `[label](url)` or
+        bare URLs, tracking the current `# Heading` line for `section`.
+      - `attachmentBuffer` is attached NON-ENUMERABLE (so JSON.stringify is clean,
+        but `res.attachmentBuffer` works in direct service calls).
+      - `torrent` is only present when attachment name ends `.torrent` or MIME
+        contains `bittorrent` and bencode parsing succeeded; on parse failure
+        `torrentError` (string) is set instead.
+  - `client.decryptPaste(...)` (Section 6.11) spreads that result into a new plain
+    object `{ ...res, byHoster, linksByHoster, magnets, magnetUrl, magnetInfoHash }`.
+    Because spread copies ONLY enumerable properties, `client.decryptPaste()` output
+    NEVER has `.attachmentBuffer`. Use `includeAttachmentBase64: true` (adds
+    `attachmentBase64`) or `client.getTorrent()` / `client.privatebin.decryptPaste()`
+    when you need raw attachment bytes.
+
+7.6 Torrent bencode helpers (all exported from index.js)
+--------------------------------------------------------
+  const {
+    parseTorrent, decodeBencode, encodeBencode, buildMagnet,
+    parseInfoHashFromMagnet, normalizeMagnetUrl, DEFAULT_TRACKERS
+  } = require('./index');
+
+DEFAULT_TRACKERS: 6 default public trackers (opentrackr.org, open.stealth.si,
+tracker.torrent.eu.org, opentor.net, extracker.dahrkael.net) appended to magnets.
+
+parseTorrent(buffer, { trackers = DEFAULT_TRACKERS } = {})
+  - `buffer` must be a non-empty Node Buffer of `.torrent` bytes (throws otherwise).
+  - Info hash = SHA-1 hex of the EXACT raw bencoded `info` dictionary slice (not a
+    re-encoding, so byte order is preserved).
+  - Magnet merges torrent's own `announce` + `announce-list` FIRST, then `trackers`
+    (default DEFAULT_TRACKERS), deduplicated.
+  - Returns:
+      { name, infoHash, magnet, totalSize, totalSizeFormatted, fileCount, isMultiFile,
+        files: [{ path, relativePath, sizeBytes, size }], pieceLength, piecesCount,
+        private: bool, announce: firstOriginalTrackerOrNull, trackers: merged[],
+        creationDate: ISO string | null, comment: string | null, createdBy: string | null }
+
+decodeBencode(bufferOrString)
+  - Returns `{ value, infoBuffer }`. Byte strings decode to Node Buffers (so non-UTF8
+    keys/values are not mangled); integers decode to Number when safe else BigInt;
+    lists -> Array; dicts -> plain object. `infoBuffer` is the raw Buffer slice of the
+    top-level `info` value (null if none).
+
+encodeBencode(value)
+  - Encodes number/bigint (`i<n>e`), Buffer/string (`<len>:...`), Array (`l...e`),
+    plain object (`d...e` with keys sorted lexicographically, `undefined` skipped).
+
+buildMagnet(infoHashHex, name, trackers = DEFAULT_TRACKERS)
+  - Builds `magnet:?xt=urn:btih:<lowercaseHash>&dn=<name with + spaces>&tr=...`.
+
+parseInfoHashFromMagnet(magnetUrl)
+  - Extracts `xt=urn:btih:<hash>` lowercased (handles hex or base32 chars), or null.
+
+normalizeMagnetUrl(magnetUrl)
+  - Lowercases a 40-char hex btih hash in a magnet URL; returns non-strings unchanged.
+
+7.7 Parser, classifier and helper functions exported by index.js
+----------------------------------------------------------------
+  identifyFileHoster(url, contextLabel = '')
+    -> { key, name, kind }  e.g. { key: 'fuckingfast', name: 'FuckingFast', kind: 'filehoster' }.
+    Matches known domains first, then context label, then falls back to a key derived
+    from hostname (`kind: 'filehoster'`) or `{ key: 'other', name: 'Other', kind: 'other' }`.
+    (Note: `identifyTorrentSite` exists in src/parsers/downloads.js but is NOT exported
+    by index.js; use `require('./src/parsers/downloads').identifyTorrentSite` if needed.)
+
+  classifyLinks(items = [], contextHint = '')
+    Classifies raw URL strings or `{ url, label }` objects (e.g. from decrypted paste
+    text). Skips noise hosts, paste URLs and duplicate URLs; dedupes magnets by
+    infoHash. Returns:
+      { byHoster: { key: LinkObject[], ... }, linksByHoster: { key: string[], ... },
+        all: LinkObject[], total, magnets: string[], magnet: [{ label, url }],
+        magnetUrl: firstMagnetOrNull, magnetInfoHash: firstInfoHashOrNull }
+    Note: core hoster buckets are always present (even if []); non-core buckets with
+    0 items are removed. `all` here means non-magnet http links (magnets go in `magnets`).
+
+  filterDownloadsByHoster(downloads, hosterFilter, options = {})
+    `hosterFilter` string (comma-separated) or array; `'all'`/`'*'`/empty returns
+    input unchanged. Returns a filtered shallow copy: filters `byHoster`,
+    `linksByHoster`, `fuckingfast`, `datanodes`, `filekeeper`, `all`, `hosters`,
+    `filehosterPastes`; rebuilds legacy `direct` (unless `keepLegacyBuckets: false`);
+    clears `magnet(s)` unless `'magnet'`/`'magnets'` requested; clears
+    `torrents`/`torrentSites`/`torrentPastes`/`torrentFiles` unless
+    `'torrent'`/`'torrents'` requested; sets `other` and `otherLinks` to `[]`;
+    recomputes `counts` (adding `torrentFiles` and `direct` counts).
+    Note: `options.keepLegacyBuckets` defaults to true; `counts` is always recomputed.
+
+  extractDownloads(html, options?)
+    Parses download links from FitGirl post HTML directly into the `downloads` object
+    documented in Section 6.16 C. Usually you don't call this yourself (getDetail does).
+
+  mergePasteResults(downloads, pasteResults = [], options = {})
+    Merges decrypted paste results (`{ ok, url, kind: 'hoster'|'torrent', hosterHint,
+    links, torrent, ... }`) into a downloads object and returns an updated copy.
+    High-level `client.getDetail(slug, { decryptPastes: true, torrent: true })`
+    already handles calling this - prefer that unless writing custom pipelines.
+
+  formatPostSummary(wpPost) / formatPostDetail(wpPost, extras?)
+    Convert raw WordPress `/wp-json/wp/v2/posts` objects into PostSummary / Detail
+    shapes (Section 6.16 A/B). Useful if you fetched WP API yourself.
+
+  parsePopular(html, { period = 'all' } = {})
+    Parses the popular-repacks HTML (Jetpack Top Posts widgets) directly into
+    `{ ok, type: 'popular', total, period, groups, periods, month, week, day, results }`.
+    Unlike `client.getPopular()`, `limit` is NOT an option of `parsePopular` itself
+    (client.getPopular slices `results` after calling it). `month`/`week`/`day`
+    arrays are always the full parsed groups regardless of `period`; `results` is
+    filtered to `period` when `period !== 'all'`.
+
+  scorePostForQuery(item, query) / rankSearchResults(items, query)
+    Ranking helpers. `scorePostForQuery` returns a numeric relevance score (>0 means
+    relevant; title matches outrank body-only mentions, Inquery/digest posts score 0).
+    `rankSearchResults` sorts a copy of PostSummary-like items by score descending,
+    tie-breaking by newer `modified`/`date`. (Both used internally by `client.search`.)
+
+7.8 Advanced building blocks (exported classes & constants)
+-----------------------------------------------------------
+  Fetcher ({ timeout = 25000, retries = 3, maxPerHost = 6, minIntervalMs = 0,
+             headers = {}, cache = TTLCache instance } = {})
+    Node http/https transport with per-host concurrency limit, optional min interval
+    between requests per host, cookie jar support, gzip/deflate decompression,
+    retries with backoff on retryable errors, response caching for GET 200.
+    Methods:
+      request(url, { method, headers, body, timeout, retries, responseType: 'json'|'text'|'buffer', maxRedirects, cacheTtlMs, fresh, responseType })
+        -> { status, headers, data (parsed JSON or text or undefined for buffer),
+             body (Buffer), url, fromCache: false }
+      getText(url, opts) / getJson(url, opts) / getBuffer(url, opts) -> same wrapper (`data` holds type)
+      rawRequest(url, opts) -> low-level { status, headers, body (Buffer), ... }
+    Fetch errors throw FetchError (`.code` e.g. TIMEOUT, NETWORK_ERROR, INVALID_JSON,
+    INVALID_URL, INVALID_PROTOCOL, BODY_TOO_LARGE). `fetcher.cache` is a `TTLCache`
+    (`get`, `set(key, val, ttlMs)`, `delete`, `clear`) - `client.clearCache()` clears
+    `fetcher.cache` and `resolver.cache`.
+
+  CurlTransport ({ curlPath, timeoutMs = 25000, userAgent, proxy, maxBuffer } = {})
+    Spawns system `curl` with in-memory cookie persistence.
+    `await curl.isAvailable()` -> boolean (cached by LinkResolver after first call).
+    `await curl.request(url, { method, headers, data, timeoutMs, maxRedirects, head, range, referer, extraArgs })`
+      -> { status, headers, body (Buffer), text, stderr, effectiveUrl, allBlocks }.
+
+  LinkResolver (options)
+    Constructor options: `{ fetcher, curl, curlPath (or CURL_PATH), timeout (25000),
+    proxy (or FF_PROXY), cache, cacheTtlMs (or DIRECT_LINK_CACHE_TTL_MS or 600000),
+    ffConcurrency (FF_CONCURRENCY or 2), ffDelayMs (FF_DELAY_MS or 300), debrid,
+    debridProvider (DEBRID_PROVIDER or 'real-debrid'), debridToken (DEBRID_TOKEN),
+    hooks / resolverHooks }`.
+    Methods:
+      resolve(url, { verify = true, fresh / noCache = false, timeout = 25000,
+                     useDebrid = true, fetchMetadata = true })
+      resolveMany(urls, { concurrency = 4, ...sameOpts }) -> array of result objects
+        (a thrown error is caught per-item and returned as `{ originalUrl, resolved:
+        false, directUrl: null, code: err.code || 'RESOLVE_ERROR', error }`).
+    Note: `client.resolveLink(url, opts)` just calls `client.resolver.resolve(url, opts)`
+    and `client.resolveLinks(input, opts)` calls `resolve` (string) or `resolveMany`
+    (array), so all options above work through the client too.
+
+  PrivateBinService, DebridService - covered in 7.5 and 7.3.
+
+  base58Encode(buffer) / base58Decode(str)
+    Bitcoin/PrivateBin alphabet base58 (`123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`).
+    `base58Decode` throws on invalid characters.
+
+  encryptPrivateBinPayload({ text, attachment, attachmentName }, { iterations = 100000, format = 'markdown' } = {})
+    Generates a random AES-256-GCM key, encrypts zlib-compressed payload, returns:
+      { url: 'https://paste.fitgirl-repacks.site/?<randomhex>#<keyFragment>',
+        response: { status: 0, adata, v: 2, ct, meta: null } }
+    Useful for tests or self-hosted PrivateBin POST simulation (note: the returned
+    `url` has a random unused paste ID - it is not uploaded anywhere by this function).
+
+  constants (object exported as `constants` from index.js):
+    BASE ('https://fitgirl-repacks.site'), API_BASE (BASE + '/wp-json/wp/v2'),
+    PASTE_HOSTS, USER_AGENTS, FILE_HOSTERS, TORRENT_SITES, CORE_HOSTER_KEYS,
+    NOISE_HOSTS, IGNORE_CATEGORIES_FOR_GAMES ([46]), NON_GAME_TITLE_PATTERNS.
+
+
+--------------------------------------------------------------------------------
+SECTION 8: END-TO-END RECIPES
+--------------------------------------------------------------------------------
+
+8.1 Ready-to-download FuckingFast links for a game by name
+----------------------------------------------------------
+Library (recommended - runs in-process, no HTTP server needed):
+
+  const { createClient } = require('./index');
+  const client = createClient({ curlPath: process.env.CURL_PATH });
+
+  async function getDirectLinks(gameName) {
+    const s = await client.search(gameName, { top: 1, hoster: 'fuckingfast' });
+    const best = s.top[0] || s.results[0];
+    if (!best) throw new Error('Game not found: ' + gameName);
+
+    // Resolve non-optional FuckingFast links only, keep only successes:
+    const links = await client.getLinks(best.slug, {
+      hoster: 'fuckingfast',
+      resolve: true,        // REQUIRED to fetch dl.fuckingfast.co URLs
+      resolvedOnly: true,   // drop page URLs / failures (without this, unresolved
+                            // items fall back to their fuckingfast.co page URL)
+      verifyResolve: true   // Range 0-0 verification of CDN links (default true)
+    });
+    return { title: best.title, postUrl: best.url, links };
+  }
+
+  getDirectLinks('cyberpunk 2077').then(console.log).catch(console.error);
+
+Want EVERY part including selective/OST files? Add `includeOptional: true` and
+`resolveOptional: true`. Want page URLs too for fallbacks? Use `format: 'object'`
+and read `l.directUrl || l.url`.
+
+REST equivalent:
+  POST /api/detail/cyberpunk-2077
+  (use GET with query string) ->
+  curl.exe "http://localhost:3000/api/detail/cyberpunk-2077?resolve=true&hoster=fuckingfast&format=compact"
+  Then read `data.downloads.fuckingfast[i].directUrl` (items that failed have no
+  `directUrl` - filter with `.filter(l => l.directUrl)`).
+
+8.2 Minimal Discord bot (discord.js v14)
+----------------------------------------
+npm install discord.js   (inside your own bot folder, alongside this project)
+
+  // bot.js
+  const { Client, GatewayIntentBits, SlashCommandBuilder } = require('discord.js');
+  const { createClient } = require('./index');
+  const fg = createClient();
+
+  const bot = new Client({ intents: [GatewayIntentBits.Guilds] });
+
+  bot.on('interactionCreate', async (ix) => {
+    if (!ix.isChatInputCommand() || ix.commandName !== 'repack') return;
+    await ix.deferReply();
+    const q = ix.options.getString('game');
+    try {
+      const s = await fg.search(q, { top: 1 });
+      const g = s.top[0] || s.results[0];
+      if (!g) return ix.editReply(`No results for "${q}".`);
+
+      const d = await fg.getDetail(g.slug || g.url, { hoster: 'fuckingfast' });
+      const ff = d.downloads.fuckingfast.filter((l) => !l.optional);
+      const lines = ff.slice(0, 15).map((l, i) => `Part ${l.partNumber || i + 1}: ${l.url}`);
+      const body = [
+        `**${d.title}**`,
+        `Size: ${d.metadata.repack_size || 'N/A'} | Original: ${d.metadata.original_size || 'N/A'}`,
+        d.magnetUrl ? `Magnet: ${d.magnetUrl.slice(0, 80)}...` : null,
+        ff.length ? 'FuckingFast parts:' : 'No FuckingFast mirrors found.',
+        ...lines,
+        ff.length > 15 ? `(+${ff.length - 15} more on post)` : null,
+        d.url
+      ].filter(Boolean).join('\n');
+
+      await ix.editReply(body.slice(0, 1950)); // Discord message limit is 2000 chars
+
+      // Optional: attach the real .torrent file if available (Discord limit ~8-25 MB):
+      if (d.downloads.torrentPastes.length) {
+        try {
+          const { buffer, filename } = await fg.getTorrentFileBuffer(g.slug);
+          await ix.followUp({ content: 'Torrent file:', files: [{ attachment: buffer, name: filename }] });
+        } catch { /* ignore missing/failed torrent */ }
+      }
+    } catch (e) {
+      await ix.editReply('Error: ' + e.message);
+    }
+  });
+
+  bot.login(process.env.DISCORD_TOKEN);
+
+Register the slash command with discord.js REST once:
+  new SlashCommandBuilder().setName('repack').setDescription('Find repack links')
+    .addStringOption(o => o.setName('game').setDescription('Game name').setRequired(true)).toJSON()
+
+8.3 Minimal Telegram bot (zero dependencies, long polling)
+----------------------------------------------------------
+Uses Node's built-in fetch and Telegram's getUpdates loop.
+
+  // tg-bot.js
+  const { createClient } = require('./index');
+  const fg = createClient();
+  const TOKEN = process.env.TG_BOT_TOKEN;
+  const API = `https://api.telegram.org/bot${TOKEN}`;
+  let offset = 0;
+
+  async function send(chatId, text) {
+    await fetch(`${API}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text: text.slice(0, 4000), disable_web_page_preview: true })
+    });
+  }
+
+  async function handle(msg) {
+    const text = (msg.text || '').trim();
+    if (!text || !msg.chat) return;
+    if (text === '/start') return send(msg.chat.id, 'Send a game name, e.g.: cyberpunk 2077');
+    try {
+      const s = await fg.search(text, { top: 1 });
+      const g = s.top[0] || s.results[0];
+      if (!g) return send(msg.chat.id, `Not found: ${text}`);
+      const urls = await fg.getLinks(g.slug || g.url, { hoster: 'fuckingfast' });
+      const body = [`${g.title}`, g.url, '', ...urls.map((u, i) => `${i + 1}. ${u}`)].join('\n');
+      await send(msg.chat.id, body);
+    } catch (e) {
+      await send(msg.chat.id, 'Error: ' + e.message);
+    }
+  }
+
+  (async function poll() {
+    for (;;) {
+      try {
+        const r = await fetch(`${API}/getUpdates?timeout=30&offset=${offset}`).then((x) => x.json());
+        for (const u of r.result || []) {
+          offset = u.update_id + 1;
+          if (u.message) await handle(u.message);
+        }
+      } catch (e) {
+        console.error('poll error:', e.message);
+        await new Promise((res) => setTimeout(res, 3000));
+      }
+    }
+  })();
+
+Run: `set TG_BOT_TOKEN=123456:abc` (PowerShell: `$env:TG_BOT_TOKEN="..."`) then `node tg-bot.js`.
+To send `.torrent` files via Telegram use `sendDocument` multipart/form-data with
+`new FormData()` + `new Blob([buffer])` from `getTorrentFileBuffer`.
+
+8.4 JDownloader / download managers
+-----------------------------------
+JDownloader supports FuckingFast directly from page URLs (`https://fuckingfast.co/...`),
+AND works even better when you feed it resolved direct links:
+  - Copy `https://fuckingfast.co/<id>#name.partN.rar` URLs from `getLinks(slug)` or
+    `/api/detail/:slug?linksOnly=1&hoster=fuckingfast` into JD's LinkGrabber.
+  - Or pre-resolve and feed `directUrl` list to JD / aria2 / IDM (note: if you hand
+    `dl.fuckingfast.co` links to external downloaders instead of JD, download them
+    promptly while the signed link is fresh).
+  - DataNodes / FileKeeper have `CAPTCHA_REQUIRED` on automated resolution: copy
+    `pageUrl` (same as original link) into JDownloader (with its browser/captcha
+    solver) or open in your browser. With `DEBRID_TOKEN`, JDownloader with Real-Debrid
+    configured can also unrestrict them itself.
+
+8.5 Running behind a reverse proxy (HTTPS)
+-----------------------------------------
+Set `HOST=127.0.0.1` and `FITGIRL_API_KEY=<strong secret>` in `.env` so the raw HTTP
+port is not exposed publicly. Terminate TLS at Caddy or Nginx:
+
+Nginx example:
+  location / {
+      proxy_pass http://127.0.0.1:3000;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_read_timeout 180s;   # search with resolve=true or batch can be slow
+      proxy_buffering off;       # pass through binary .torrent downloads cleanly
+  }
+  client_max_body_size 2m;
+
+Notes:
+  - Rate limiting keys off the FIRST IP in `X-Forwarded-For`, so make sure your proxy
+    overwrites/appends X-Forwarded-For properly (Nginx line above does).
+  - Clients can then call `https://api.yourdomain.com/api/...` with header
+    `Authorization: Bearer <key>` and CORS handled via `CORS_ORIGIN=https://yourapp.com`.
+  - Behind Docker/Traefik/Caddy, same idea: forward to `127.0.0.1:3000` (or container
+    service name with `HOST=0.0.0.0` inside Docker network) and pass `X-Forwarded-For`.
+
+8.6 Keeping direct links fresh
+------------------------------
+- Direct CDN URLs (`dl.fuckingfast.co/dl/...`) can expire or be signed per time/IP.
+- By default they are cached for 10 minutes (`DIRECT_LINK_CACHE_TTL_MS`). Cached
+  failures are never stored, so a link that failed 30 seconds ago can be retried
+  immediately without clearing anything.
+- For user-facing bots:
+  - Best UX: send `fuckingfast.co/<id>` page URLs (never expire until file deleted),
+    OR resolve right when the user clicks a "Get direct link" button.
+  - When resolving an already-direct URL that may be stale, call
+    `client.resolveLink(url, { fresh: true })` (or `/api/resolve` with `fresh=1`):
+    if it 404s you get `LINK_EXPIRED_OR_DEAD` -> then resolve the original page URL
+    (pass `fresh: true` too) to mint a new `dl.fuckingfast.co` URL.
+  - Call `client.clearCache()` to wipe in-memory list/detail/paste and resolver caches.
+
+
+--------------------------------------------------------------------------------
+SECTION 9: TESTING, LEGACY scraper.js CLI, LIMITS & FAQ
+--------------------------------------------------------------------------------
+
+9.1 Automated tests and fixtures
+--------------------------------
+package.json scripts (zero npm dependencies required - uses `node:test` built-in):
+  npm test              Runs unit + offline suites (25 tests total; all pass).
+  npm run test:unit     test/unit.test.js (15 tests):
+                        bencode roundtrip/info slice hashing, single/multi-file
+                        torrent parsing & real Cyberpunk infohash, base58,
+                        PrivateBin encrypt/decrypt/tamper/URL/link-extraction,
+                        PrivateBinService caching & non-enumerable buffer, HTML
+                        and size utils, download hoster/optional/part rules,
+                        search ranking, DebridService request formats (mocked),
+                        LinkResolver /go flow, caching, 404/Cloudflare codes,
+                        DataNodes captcha metadata, hooks and debrid fallback.
+  npm run test:offline  test/offline.test.js (10 tests):
+                        Uses saved snapshots in test/fixtures/ and mock HTTP
+                        transport - NO network access needed. Covers full
+                        getDetail hoster separation, hoster filter/page fallback/
+                        404 handling, paste + torrent enrichment, getTorrent
+                        real byte-exact buffers/infohash/magnet, getLinks,
+                        decryptPaste classification, search top 5, popular,
+                        categories, batch; and REST API endpoints (auth, CORS,
+                        rate limit, search, detail modes, torrent raw & JSON,
+                        paste decrypt, resolve with mock hook, batch, popular).
+  npm run test:live     test/live.test.js (7 tests, hits real fitgirl-repacks.site,
+                        timeouts up to 180s each, runs sequentially). Needs internet.
+  npm run fixtures      Runs scripts/update-fixtures.js to re-download fresh
+                        snapshots from fitgirl-repacks.site into test/fixtures/
+                        (only needed if site markup changes and offline fixtures
+                        should be refreshed). Note: tests assert specific fixture
+                        counts (e.g. Cyberpunk mirror counts) so refreshed fixtures
+                        can change what values assertions expect.
+
+9.2 Known live-test snapshot assertion (why live tests can fail)
+----------------------------------------------------------------
+Live tests assert exact numbers from a snapshot of the live site. Currently:
+  - 6 of 7 live tests pass.
+  - `test/live.test.js` test `live: getPopular parses month/week/day groups` asserts:
+        pop.month.length === 50
+        pop.week.length  === 30
+        pop.day.length   === 10
+    The live site's popular page currently exposes 10 items per period (10/10/10),
+    so `getPopular` itself works fine and returns all 10 - it is the hardcoded
+    50/30/10 expectation that is outdated.
+  - Other counts (like `downloads.fuckingfast.length === 63` for Cyberpunk) also
+    depend on the current live post content and can change when FitGirl edits a post.
+  - If you want live tests green against a site whose popular widget serves 10 items
+    per group, update those assertions in `test/live.test.js` to match the site's
+    current widget sizes (e.g. `assert.ok(pop.month.length >= 10)` or exact current
+    counts) - or leave code untouched and rely on `npm test` for CI.
+
+9.3 Legacy standalone scraper.js (CLI and exports)
+-------------------------------------------------
+`scraper.js` in the project root is the older, self-contained v1 script ("GokGok
+Scraper" tag). The v2 library/REST server (`index.js`, `server.js`) is recommended,
+but `scraper.js` still runs on its own with zero dependencies.
+
+CLI usage (positional arguments only, prints formatted JSON to stdout):
+  node scraper.js                                  # or -h / --help: prints usage JSON
+  node scraper.js latest [page=1] [per_page=10]
+  node scraper.js search <query> [page=1] [per_page=10]
+  node scraper.js detail <url_or_slug>
+  node scraper.js categories
+  node scraper.js category <slug_or_id> [page=1] [per_page=10]
+  node scraper.js popular
+
+Examples (PowerShell):
+  node scraper.js latest 1 5
+  node scraper.js search "cyberpunk" 1 5
+  node scraper.js detail cyberpunk-2077
+  node scraper.js category lossless-repack 1 5
+  node scraper.js popular
+
+Legacy CLI / function output details (DIFFERENT from v2 client shapes!):
+  - Every JSON object is wrapped with `creator: "GokGok Scraper"` and
+    `channel: "https://whatsapp.com/channel/0029VbA0WTI9sBIBc0i5L51z"` at top level.
+  - Success returns `{ creator, channel, ok: true, type, ... }`.
+  - Failure (CLI) prints `{ creator, channel, ok: false, ... }` and exits with code 1
+    (also exit 0 for help). Unknown/missing args become `{ ok: false, error }`.
+  - `detail` wraps the post in `data`: `{ ok: true, type: 'detail', data: { ... } }`.
+  - Its legacy `downloads` object is:
+      { total: <count>, magnet: [{ label, url }], torrents: [{ label, url }],
+        direct: [{ label, url }], other: [{ label, url }] }
+    (Note: `magnet` items are `{ label, url }` objects here, NOT plain URL strings.)
+    It does NO PrivateBin decryption, NO .torrent parsing, NO direct-link resolution
+    and no per-hoster `byHoster` buckets. Use v2 `getDetail()` for bots needing those.
+
+Library use of legacy module (CommonJS):
+  const legacy = require('./scraper');
+  // exports: getLatest, search, getDetail, getCategories, getByCategory,
+  //          getPopular, extractDownloads, CREATOR, CHANNEL
+  // legacy functions return wrapped { creator, channel, ok, ... } objects (they do
+  // NOT throw for upstream 404s - they return { ok: false, status, error }).
+
+9.4 Legal/ethical notes, politeness and operational best practices
+------------------------------------------------------------------
+  - This tool is a scraper/link indexer for publicly accessible pages. Respect the
+    site owner's terms, robots.txt and applicable copyright law in your country.
+    Game repacks are copyrighted material; distribution of copyrighted content may
+    be illegal where you live. Use responsibly (e.g. for personal backup/metadata
+    organization where permitted).
+  - Do NOT hammer fitgirl-repacks.site or fuckingfast.co:
+    - Keep default client caches enabled (detail 5 min, lists 1 min, pastes 15 min).
+    - Keep FF_CONCURRENCY low (1-2) and FF_DELAY_MS >= 300 for FuckingFast.
+    - Avoid calling `fresh: true` in loops on every bot command - let caching absorb
+      repeated requests for the same popular game.
+  - Bot deployment safety:
+    - Set `FITGIRL_API_KEY` and bind `HOST=127.0.0.1` (behind a TLS reverse proxy)
+      whenever the REST server is reachable by anyone besides yourself.
+    - Never put `DEBRID_TOKEN` or `FITGIRL_API_KEY` in frontend JavaScript, Discord
+      messages, or public GitHub repos. Keep `.env` out of version control.
+    - Sanitize filenames when writing `.torrent` buffers to disk (e.g. use
+      `path.basename(filename)`).
+    - Discord messages cap at 2000 characters and Telegram at 4096 characters -
+      paginate or truncate long part lists (or upload a `.txt` file attachment).
+
+9.5 FAQ / Troubleshooting quick table
+-------------------------------------
+Q: I got `fuckingfast.co/xxxx` links but curl/IDM won't download them directly.
+A: Those are landing page URLs. Either paste into JDownloader/browser, or resolve
+   them: `client.getLinks(slug, { hoster: 'fuckingfast', resolve: true, resolvedOnly: true })`
+   or `GET /api/resolve?url=https://fuckingfast.co/xxxx`.
+
+Q: `getLinks('game', { preferDirect: true })` still returned `fuckingfast.co` URLs.
+A: `preferDirect` only prefers `directUrl` IF it exists. You must also pass
+   `resolve: true` so `directUrl` gets populated.
+
+Q: All FuckingFast resolutions fail with `CLOUDFLARE_CHALLENGE`.
+A: Cloudflare is blocking your IP/TLS fingerprint. Make sure system curl is found
+   (`where.exe curl` / set `CURL_PATH=C:\Windows\System32\curl.exe`), set
+   `FF_PROXY=http://user:pass@host:port` to a residential proxy, and lower
+   `FF_CONCURRENCY=1`, `FF_DELAY_MS=1000`. Datacenter VPS IPs are often challenged.
+
+Q: `resolved: false, code: 'CAPTCHA_REQUIRED'` for DataNodes/FileKeeper.
+A: Expected without debrid or custom hook - free downloads require a browser
+   Turnstile captcha. Give the user `pageUrl` / `url`, configure `DEBRID_TOKEN`, or
+   register a `resolverHooks` entry for `'datanodes'` / `'filekeeper'`.
+
+Q: Why does `POST /api/detail/...` return 404 ROUTE_NOT_FOUND?
+A: `/api/detail` is GET-only (query string parameters). Only `/api/search`,
+   `/api/resolve`, `/api/paste/decrypt` accept both GET and POST, and `/api/batch`
+   is POST-only. Check Section 4 endpoint table.
+
+Q: Why does `/api/detail/slug` have `data.downloads` but `/api/resolve` has `results`?
+A: Detail wraps its payload in `data` (`json.data.downloads`). List/search/resolve
+   batch endpoints put arrays at top level (`json.results`, `json.top`). See 4.13.
+
+Q: How do I get ONLY external torrent site links (1337x etc.) or ONLY magnets?
+A: `getDetail(slug).downloads.torrentSites.map(t => t.url)` and `.downloads.magnets`.
+   Remember legacy `downloads.torrents` mixes torrent sites AND .torrent paste URLs,
+   and `getLinks(..., { hoster: 'torrent' })` uses that mixed legacy list.
+
+Q: Why is `downloads.torrentFiles` undefined on a normal getDetail()?
+A: It is only filled during paste/torrent enrichment (`torrent: true` and/or
+   `decryptPastes: true`). Top-level `detail.torrentFiles` is always an array. For
+   raw `.torrent` bytes use `getTorrentFileBuffer()` or `GET /api/torrent/:slug`.
+
+Q: `.env` variables are not picked up by my custom script.
+A: `.env` is only auto-loaded by `server.js` (and `require('./server')`), not by
+   `require('./index')`. Put env vars in shell/PM2/Docker, call
+   `require('./server').loadEnvFile()`, or run `node --env-file=.env script.js`.
+
+Q: PowerShell `curl` gives parameter errors or JSON quoting errors.
+A: In Windows PowerShell `curl` is an alias for Invoke-WebRequest. Use `curl.exe`
+   explicitly, or use `Invoke-RestMethod` with `-ContentType 'application/json'` and
+   a JSON string body. (See Section 5.3.)
+
+Q: How do I require ESM / import syntax?
+A: Package is CommonJS. In ESM `.mjs` files use:
+   `import fitgirl from './index.js'; const { createClient } = fitgirl;`
+   or `const { createClient } = await import('./index.js')` (default export interop).
+   (Named imports from CJS work in modern Node too, but default-interop always works.)
+
+================================================================================
+END OF DOCUMENTATION
+================================================================================
+
